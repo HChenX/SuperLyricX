@@ -4,8 +4,10 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import java.text.Normalizer;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -45,7 +47,7 @@ public final class LyricScorer {
         "^\\s*[\\(（\\[【]([^\\)）\\]】]*)[\\)）\\]】]"
     );
     private static final String VERSION_MARKER_TOKENS =
-        "ver\\.?|version|remaster(?:ed)?|remix|live|acoustic|demo|cover|tribute|dj|"
+        "ver\\.?|version|remaster(?:ed)?|remix|bootleg|mashup|live|acoustic|demo|cover|tribute|dj|"
             + "nightcore|sped\\s+up|slowed|orchestral|instrumental|karaoke|"
             + "伴奏|纯音乐|现场|巡回|演唱会|片段|试听|铃声|双语|原版|重制|翻唱|版";
     private static final String SEQUEL_MARKER_TOKENS =
@@ -368,7 +370,10 @@ public final class LyricScorer {
 
         String targetText = normalizeArtistText(target);
         String candidateText = normalizeArtistText(candidate);
-        double base = jaccard(targetArtists, candidateArtists);
+        double base = Math.max(
+            jaccard(targetArtists, candidateArtists),
+            aliasGroupJaccard(splitArtistGroups(target), splitArtistGroups(candidate))
+        );
         if (hasVersionToken(meaningfulTokens(targetText))
             || hasVersionToken(meaningfulTokens(candidateText))) {
             return base == 1.0 ? 1.0 : 0.0;
@@ -384,6 +389,52 @@ public final class LyricScorer {
             supplement = Math.max(supplement, token);
         }
         return Math.max(base, supplement);
+    }
+
+    @NonNull
+    private static List<Set<String>> splitArtistGroups(@Nullable String raw) {
+        List<Set<String>> groups = new ArrayList<>();
+        if (raw == null || raw.trim().isEmpty()) {
+            return groups;
+        }
+        String s = CLEAN_FEAT_PATTERN.matcher(raw.trim()).replaceAll("");
+        for (String part : s.split("[/&,，、|;；]")) {
+            String trimmed = part.trim();
+            if (trimmed.isEmpty()) continue;
+            Set<String> aliases = new HashSet<>();
+            String full = normalizeForComparison(trimmed);
+            if (!full.isEmpty()) aliases.add(full);
+            String outside = normalizeForComparison(BRACKET_PATTERN.matcher(trimmed).replaceAll(" "));
+            if (!outside.isEmpty()) aliases.add(outside);
+            Matcher m = BRACKET_PATTERN.matcher(trimmed);
+            while (m.find()) {
+                String inside = normalizeForComparison(m.group(1));
+                if (!inside.isEmpty()) aliases.add(inside);
+            }
+            if (!aliases.isEmpty()) {
+                groups.add(aliases);
+            }
+        }
+        return groups;
+    }
+
+    private static double aliasGroupJaccard(@NonNull List<Set<String>> left,
+                                            @NonNull List<Set<String>> right) {
+        if (left.isEmpty() || right.isEmpty()) return 0.0;
+        boolean[] rightMatched = new boolean[right.size()];
+        int intersection = 0;
+        for (Set<String> leftAliases : left) {
+            for (int j = 0; j < right.size(); j++) {
+                if (rightMatched[j]) continue;
+                if (!Collections.disjoint(leftAliases, right.get(j))) {
+                    rightMatched[j] = true;
+                    intersection++;
+                    break;
+                }
+            }
+        }
+        int union = left.size() + right.size() - intersection;
+        return union <= 0 ? 0.0 : (double) intersection / union;
     }
 
     private static double jaccard(@NonNull Set<String> left, @NonNull Set<String> right) {

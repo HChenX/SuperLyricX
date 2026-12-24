@@ -29,7 +29,7 @@ object EnvelopeOffsetEstimator {
 
     const val DEFAULT_SAMPLE_RATE = 16_000
     const val FRAME_MS = 50
-    const val DEFAULT_MAX_SHIFT_MS = 2_500L
+    const val DEFAULT_MAX_SHIFT_MS = 4_000L
     const val MIN_CORRELATION = 0.50
     const val MIN_PROMINENCE_RATIO = 1.50
     private const val MIN_DUTY_CYCLE = 0.20
@@ -37,6 +37,14 @@ object EnvelopeOffsetEstimator {
     private const val MIN_TRANSITIONS = 2
     private const val MIN_GAIN_OVER_ZERO = 0.15
     private const val PEAK_EXCLUSION_FRAMES = 15 // +/- 750ms around primary peak
+    private const val WORD_BRIDGE_GAP_MS = 180L
+    private const val CALIBRATION_SCAN_STEP_MS = 500L
+    private const val CALIBRATION_SCAN_HORIZON_MS = 60_000L
+
+    internal val CREDIT_LINE_REGEX = Regex(
+        """^\s*(?:词|曲|作词|作曲|编曲|混音|制作|母带|和音|录音|监制|原唱|翻唱|演唱|演奏|合声|吉他|贝斯|鼓|弦乐|钢琴|OP|SP|Lyrics?|Composed?|Arranged?|Mixed?|Produced?)(?:\s*/\s*\S+)?\s*[:：]""",
+        RegexOption.IGNORE_CASE,
+    )
 
     /**
      * Estimates `offsetMs` such that `effectiveLyricPos = playbackPos + offsetMs`.
@@ -218,17 +226,103 @@ object EnvelopeOffsetEstimator {
         return envelope
     }
 
+    /**
+     * Scans forward from [fromPosMs] to locate the earliest [windowMs] window where the
+     * lyric activity curve exhibits genuine vocal/silence contrast (such as vocal entry
+     * after an instrumental intro or inter-line breath pauses).
+     *
+     * Returns `null` if no suitable window exists within [CALIBRATION_SCAN_HORIZON_MS].
+     */
+    fun findCalibrationWindowStartMs(
+        doc: LyricDoc,
+        fromPosMs: Long,
+        windowMs: Long = 6_000L,
+    ): Long? {
+        if (doc.isEmpty || windowMs < 1_000L) return null
+        val frameCount = (windowMs / FRAME_MS).toInt().coerceAtLeast(20)
+        val start = fromPosMs.coerceAtLeast(0L)
+        val lastLineEnd = doc.lines.lastOrNull()?.endMs ?: 0L
+        val maxEnd = minOf(start + CALIBRATION_SCAN_HORIZON_MS, (lastLineEnd - windowMs).coerceAtLeast(start))
+
+        var candidate = start
+        while (candidate <= maxEnd) {
+            val curve = buildLyricActivityCurve(doc, candidate, frameCount)
+            var activeFrames = 0
+            var transitions = 0
+            for (i in 0 until frameCount) {
+                if (curve[i] > 0.5) activeFrames++
+                if (i > 0 && (curve[i] > 0.5) != (curve[i - 1] > 0.5)) {
+                    transitions++
+                }
+            }
+            val dutyCycle = activeFrames.toDouble() / frameCount
+            if (transitions >= MIN_TRANSITIONS && dutyCycle in MIN_DUTY_CYCLE..MAX_DUTY_CYCLE) {
+                return candidate
+            }
+            candidate += CALIBRATION_SCAN_STEP_MS
+        }
+        return null
+    }
+
+    internal fun isNonVocalCreditLine(line: com.hchen.superlyricx.kernel.model.LyricLine, doc: LyricDoc): Boolean {
+        val text = line.text.trim()
+        if (text.isEmpty()) return true
+        if (CREDIT_LINE_REGEX.containsMatchIn(text)) return true
+        // Opening "Title - Artist" header placed at 0ms on KRC/QRC files is not sung vocals.
+        if (line.startMs <= 1_000L && doc.lines.size >= 4 && text.contains(" - ")) {
+            val titleNorm = doc.title.trim().lowercase()
+            if (titleNorm.isEmpty() || text.lowercase().contains(titleNorm.take(6))) {
+                return true
+            }
+        }
+        return false
+    }
+
     internal fun buildLyricActivityCurve(
         doc: LyricDoc,
         startMs: Long,
         frameCount: Int,
     ): DoubleArray {
         val curve = DoubleArray(frameCount)
+        val windowEndMs = startMs + frameCount.toLong() * FRAME_MS
+
+        // Pre-collect active vocal intervals [segStart, segEnd) overlapping the window.
+        val intervals = ArrayList<Pair<Long, Long>>()
+        for (line in doc.lines) {
+            if (line.endMs <= startMs || line.startMs >= windowEndMs) continue
+            if (isNonVocalCreditLine(line, doc)) continue
+
+            if (line.words.isNotEmpty()) {
+                var segStart = -1L
+                var segEnd = -1L
+                for (w in line.words) {
+                    if (w.text.isBlank() || w.endMs <= w.startMs) continue
+                    if (segStart < 0L) {
+                        segStart = w.startMs
+                        segEnd = w.endMs
+                    } else if (w.startMs - segEnd <= WORD_BRIDGE_GAP_MS) {
+                        segEnd = maxOf(segEnd, w.endMs)
+                    } else {
+                        intervals += segStart to segEnd
+                        segStart = w.startMs
+                        segEnd = w.endMs
+                    }
+                }
+                if (segStart >= 0L) {
+                    intervals += segStart to segEnd
+                }
+            } else {
+                intervals += line.startMs to line.endMs
+            }
+        }
+
+        if (intervals.isEmpty()) return curve
+
         for (i in 0 until frameCount) {
             val t = startMs + i.toLong() * FRAME_MS + FRAME_MS / 2
             if (t < 0L) continue
-            for (line in doc.lines) {
-                if (t in line.startMs until line.endMs && line.text.isNotBlank()) {
+            for ((segStart, segEnd) in intervals) {
+                if (t in segStart until segEnd) {
                     curve[i] = 1.0
                     break
                 }

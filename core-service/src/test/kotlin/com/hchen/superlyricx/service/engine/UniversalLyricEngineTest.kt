@@ -486,4 +486,82 @@ class UniversalLyricEngineTest {
         assertEquals("温柔 #MaydayBlue20th", resolvedTitle)
         assertEquals(EngineResolutionState.MATCHED, engine.currentStatus().resolutionState)
     }
+
+    @Test
+    fun `bluetooth lyric frames deterministically calibrate timeline offset`() {
+        val doc = LyricDoc(
+            lines = listOf(
+                LyricLine(0L, 9_569L, "One Last Kiss - 宇多田光"),
+                LyricLine(20_699L, 23_011L, "初めてのルーブルは"),
+                LyricLine(23_011L, 25_100L, "なんてことはなかったわ"),
+                LyricLine(25_100L, 26_942L, "私だけのモナリザ"),
+            ),
+            title = "One Last Kiss (最后一吻)",
+            artist = "宇多田光",
+            durationMs = 252_027L,
+        )
+        val fetcher = MultiSourceLyricFetcher(
+            providers = listOf(object : OnlineLyricProvider {
+                override val name = "QQMusic"
+                override val catalog = LyricCatalog.QQ
+                override fun fetch(identity: TrackIdentity, cache: LyricCacheStore?) = LyricOutcome.Success(doc)
+            })
+        )
+        var calibratedOffset: Long? = null
+        val engine = UniversalLyricEngine(
+            lyricFetcher = fetcher,
+            recognitionOrchestrator = RecognitionOrchestrator(),
+            audioSourceFactory = { null },
+            settingsProvider = {
+                EngineSettings(
+                    privilegedCaptureEnabled = false,
+                    recognitionMode = RecognitionEngineMode.OFF,
+                    offsetCalibrationEnabled = true,
+                )
+            },
+            callback = object : UniversalLyricEngine.Callback {
+                override fun isNativePublisher(packageName: String) = false
+                override fun currentPlaybackPositionMs(packageName: String) = 0L
+                override fun isPlaying(packageName: String) = true
+                override fun uidForPackage(packageName: String) = 10380
+                override fun onEngineLyricResolved(packageName: String, doc: LyricDoc, offsetMs: Long, source: EngineLyricSource) = Unit
+                override fun onEngineOffsetCalibrated(packageName: String, offsetMs: Long) {
+                    calibratedOffset = offsetMs
+                }
+
+                override fun onStatusUpdated(snapshot: EngineStatusSnapshot) = Unit
+            },
+            executor = DirectExecutor(),
+            audioExecutor = DirectExecutor(),
+        )
+
+        // Clean frame 0 matches doc
+        engine.onMediaSnapshot(
+            MediaSnapshot("com.salt.music", title = "One Last Kiss (最后一吻)", artist = "宇多田光", durationMs = 252_027L, positionMs = 0L, timestampMs = 1_000L)
+        )
+        // Player sings 2.0s earlier than fetched lyric (playerPos=18699 when doc=20699 -> offset=+2000ms)
+        engine.onMediaSnapshot(
+            MediaSnapshot(
+                "com.salt.music",
+                title = "初めてのルーブルは\nha ji me te no ru u bu ru wa\n第一次参观卢浮宫",
+                artist = "宇多田光 - One Last Kiss (最后一吻)",
+                durationMs = 252_027L,
+                positionMs = 18_699L,
+                timestampMs = 20_000L,
+            )
+        )
+        engine.onMediaSnapshot(
+            MediaSnapshot(
+                "com.salt.music",
+                title = "なんてことはなかったわ\n却并不觉得震撼",
+                artist = "宇多田光 - One Last Kiss (最后一吻)",
+                durationMs = 252_027L,
+                positionMs = 21_011L,
+                timestampMs = 22_300L,
+            )
+        )
+
+        assertEquals(2_000L, calibratedOffset)
+        assertEquals(2_000L, engine.currentStatus().offsetMs)
+    }
 }

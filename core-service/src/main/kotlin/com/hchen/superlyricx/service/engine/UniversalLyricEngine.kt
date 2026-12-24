@@ -12,6 +12,7 @@ import com.hchen.superlyricx.kernel.metadata.MetadataWindowCleaner
 import com.hchen.superlyricx.kernel.model.LyricDoc
 import com.hchen.superlyricx.kernel.model.PureMusicDoc
 import com.hchen.superlyricx.kernel.outcome.LyricOutcome
+import com.hchen.superlyricx.kernel.sync.BluetoothLyricOffsetAligner
 import com.hchen.superlyricx.kernel.sync.EnvelopeOffsetEstimator
 import com.hchen.superlyricx.network.lyric.MultiSourceLyricFetcher
 import com.hchen.superlyricx.network.match.LyricScorer
@@ -70,11 +71,15 @@ class UniversalLyricEngine @JvmOverloads constructor(
 
     private val cleaner = MetadataWindowCleaner()
     private val offsetSmoother = OffsetSmoother()
+    private val bluetoothAligner = BluetoothLyricOffsetAligner()
     // trackEpoch advances only on track switch / session clear / native publisher takeover;
     // captureEpoch also advances on pause/stop so AudioRecord releases immediately without
     // discarding an in-flight online metadata lyric fetch during transient track-switch pauses.
     private val trackEpochSeq = AtomicLong(0L)
     private val captureEpochSeq = AtomicLong(0L)
+
+    @Volatile
+    private var bluetoothOffsetLocked: Boolean = false
 
     @Volatile
     private var activeCalibrationController: ProgressiveCaptureController? = null
@@ -111,6 +116,8 @@ class UniversalLyricEngine @JvmOverloads constructor(
         lastMatchedIdentity = null
         lastMatchedDoc = null
         latestCleaned = null
+        bluetoothOffsetLocked = false
+        bluetoothAligner.reset(null)
         offsetSmoother.reset()
         publishStatus(
             EngineStatusSnapshot(
@@ -144,6 +151,8 @@ class UniversalLyricEngine @JvmOverloads constructor(
             lastMatchedIdentity = null
             lastMatchedDoc = null
             latestCleaned = null
+            bluetoothOffsetLocked = false
+            bluetoothAligner.reset(null)
             offsetSmoother.reset()
             publishStatus(EngineStatusSnapshot(updatedAtMs = wallClockMs()))
         }
@@ -165,6 +174,8 @@ class UniversalLyricEngine @JvmOverloads constructor(
             lastMatchedIdentity = null
             lastMatchedDoc = null
             latestCleaned = cleaned
+            bluetoothOffsetLocked = false
+            bluetoothAligner.reset(null)
             offsetSmoother.reset()
             callback.onEngineTrackChanged(pkg)
             SlxLog.d(
@@ -177,6 +188,27 @@ class UniversalLyricEngine @JvmOverloads constructor(
         }
 
         latestCleaned = cleaned
+
+        // Deterministic zero-capture offset calibration from incoming Bluetooth/AVRCP lyrics.
+        if (lastMatchedDoc != null && settingsProvider().offsetCalibrationEnabled) {
+            val livePosMs = callback.currentPlaybackPositionMs(pkg).takeIf { it > 0L } ?: snapshot.positionMs
+            if (livePosMs >= 0L) {
+                val alignedOffset = bluetoothAligner.onLyricFrame(snapshot.title, livePosMs)
+                if (alignedOffset != null) {
+                    val smoothed = offsetSmoother.update(alignedOffset, highConfidence = true)
+                    if (smoothed != null) {
+                        bluetoothOffsetLocked = true
+                        cancelAllCaptures()
+                        SlxLog.i(
+                            SlxLog.DIAG_TAG,
+                            "Bluetooth lyric timeline aligned: pkg=$pkg offsetMs=$smoothed (raw=${alignedOffset}ms)",
+                        )
+                        callback.onEngineOffsetCalibrated(pkg, smoothed)
+                        publishStatus(currentStatus.copy(offsetMs = smoothed, updatedAtMs = wallClockMs()))
+                    }
+                }
+            }
+        }
 
         // Same track, and Bluetooth lyric pollution was just detected on a later frame.
         if (cleaned.pollutionDetected && !currentStatus.pollutionDetected) {
@@ -240,6 +272,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
                     is LyricOutcome.Success -> {
                         lastMatchedIdentity = cleaned.identity
                         lastMatchedDoc = outcome.doc
+                        bluetoothAligner.reset(outcome.doc)
                         callback.onEngineLyricResolved(pkg, outcome.doc, 0L, EngineLyricSource.METADATA_ONLINE)
                         publishStatus(
                             EngineStatusSnapshot(
@@ -485,6 +518,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
 
                     lastMatchedIdentity = recognizedIdentity
                     lastMatchedDoc = outcome.doc
+                    bluetoothAligner.reset(outcome.doc)
                     callback.onEngineLyricResolved(pkg, outcome.doc, calibratedOffset, lyricSource)
                     publishStatus(
                         EngineStatusSnapshot(
@@ -555,6 +589,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
                 is LyricOutcome.Success -> {
                     lastMatchedIdentity = cleaned.identity
                     lastMatchedDoc = outcome.doc
+                    bluetoothAligner.reset(outcome.doc)
                     callback.onEngineLyricResolved(pkg, outcome.doc, 0L, EngineLyricSource.METADATA_ONLINE)
                     publishStatus(
                         EngineStatusSnapshot(
@@ -568,6 +603,9 @@ class UniversalLyricEngine @JvmOverloads constructor(
                             updatedAtMs = wallClockMs(),
                         )
                     )
+                    if (settingsProvider().offsetCalibrationEnabled && settingsProvider().privilegedCaptureEnabled) {
+                        scheduleOffsetCalibration(trackEpoch, pkg, cleaned, outcome.doc)
+                    }
                 }
 
                 is LyricOutcome.NoLyrics -> {
@@ -619,11 +657,11 @@ class UniversalLyricEngine @JvmOverloads constructor(
         doc: LyricDoc,
     ) {
         audioExecutor.execute {
-            if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg)) return@execute
+            if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg) || bluetoothOffsetLocked) return@execute
             // Wait briefly if playback is still buffering right after a track switch.
             var waited = 0
             while (!callback.isPlaying(pkg) && waited < 2_500) {
-                if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg)) return@execute
+                if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg) || bluetoothOffsetLocked) return@execute
                 try {
                     Thread.sleep(250L)
                 } catch (_: InterruptedException) {
@@ -631,7 +669,42 @@ class UniversalLyricEngine @JvmOverloads constructor(
                 }
                 waited += 250
             }
-            if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg) || !callback.isPlaying(pkg)) return@execute
+            if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg) || !callback.isPlaying(pkg) || bluetoothOffsetLocked) {
+                return@execute
+            }
+
+            // Skip instrumental/credit intros without holding AudioRecord open: wait until playback
+            // nears the earliest vocal/silence transition window in the lyric document.
+            val currentPos = callback.currentPlaybackPositionMs(pkg).coerceAtLeast(0L)
+            val targetWindowStart = EnvelopeOffsetEstimator.findCalibrationWindowStartMs(
+                doc = doc,
+                fromPosMs = currentPos,
+                windowMs = 6_000L,
+            )
+            if (targetWindowStart != null && targetWindowStart > currentPos + 1_500L) {
+                val maxWaitMs = (targetWindowStart - currentPos).coerceAtMost(MAX_INTRO_WAIT_MS)
+                SlxLog.d(
+                    SlxLog.DIAG_TAG,
+                    "Deferring offset calibration capture during intro: pkg=$pkg pos=${currentPos}ms target=${targetWindowStart}ms",
+                )
+                var introWaited = 0L
+                while (introWaited < maxWaitMs) {
+                    if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg) || bluetoothOffsetLocked) {
+                        return@execute
+                    }
+                    val livePos = callback.currentPlaybackPositionMs(pkg)
+                    if (livePos >= targetWindowStart - 500L) break
+                    try {
+                        Thread.sleep(500L)
+                    } catch (_: InterruptedException) {
+                        return@execute
+                    }
+                    introWaited += 500L
+                }
+            }
+            if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg) || !callback.isPlaying(pkg) || bluetoothOffsetLocked) {
+                return@execute
+            }
 
             val captureEpoch = captureEpochSeq.incrementAndGet()
             val settings = settingsProvider()
@@ -754,6 +827,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
     private companion object {
         const val MAX_FINGERPRINT_CALIBRATION_OFFSET_MS = 12_000L
         const val MIN_ENVELOPE_CALIBRATION_OFFSET_MS = 300L
+        const val MAX_INTRO_WAIT_MS = 45_000L
     }
 
     private fun publishStatus(snapshot: EngineStatusSnapshot) {

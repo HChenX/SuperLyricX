@@ -2,8 +2,11 @@ package com.hchen.superlyricx.kernel.sync
 
 import com.hchen.superlyricx.kernel.model.LyricDoc
 import com.hchen.superlyricx.kernel.model.LyricLine
+import com.hchen.superlyricx.kernel.model.LyricWord
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import kotlin.math.PI
@@ -115,5 +118,69 @@ class EnvelopeOffsetEstimatorTest {
         )
         assertFalse(estimate.accepted, "Intro-edge shift on continuous lyrics must be rejected: $estimate")
         assertEquals(0L, estimate.offsetMs)
+    }
+
+    @Test
+    fun `findCalibrationWindowStartMs skips credit intro and lands near vocal onset`() {
+        val doc = LyricDoc(
+            lines = listOf(
+                LyricLine(0L, 9_569L, "One Last Kiss - 宇多田光"),
+                LyricLine(9_570L, 14_675L, "词：宇多田ヒカル"),
+                LyricLine(14_675L, 20_698L, "曲：宇多田ヒカル"),
+                LyricLine(
+                    startMs = 20_699L,
+                    endMs = 23_011L,
+                    text = "初めてのルーブルは",
+                    words = listOf(LyricWord("初めてのルーブルは", 20_699L, 22_434L)),
+                ),
+                LyricLine(
+                    startMs = 23_011L,
+                    endMs = 25_100L,
+                    text = "なんてことはなかったわ",
+                    words = listOf(LyricWord("なんてことはなかったわ", 23_011L, 24_700L)),
+                ),
+            ),
+            title = "One Last Kiss",
+            artist = "宇多田光",
+            durationMs = 252_027L,
+        )
+
+        val target = EnvelopeOffsetEstimator.findCalibrationWindowStartMs(doc, fromPosMs = 3_000L, windowMs = 6_000L)
+        assertNotNull(target, "Should locate a vocal contrast window around vocal entry")
+        assertTrue(target!! >= 16_000L && target <= 21_000L, "Expected target near vocal onset (~18s), got $target")
+    }
+
+    @Test
+    fun `bluetooth aligner locks offset on two agreeing lines and ignores small ticker deadband`() {
+        val doc = LyricDoc(
+            lines = listOf(
+                LyricLine(0L, 9_569L, "One Last Kiss - 宇多田光"),
+                LyricLine(20_699L, 23_011L, "初めてのルーブルは"),
+                LyricLine(23_011L, 25_100L, "なんてことはなかったわ"),
+                LyricLine(25_100L, 26_942L, "私だけのモナリザ"),
+                LyricLine(55_000L, 58_000L, "Oh oh oh oh oh"),
+                LyricLine(63_000L, 66_000L, "Oh oh oh oh oh"),
+            ),
+            title = "One Last Kiss (最后一吻)",
+            artist = "宇多田光",
+        )
+
+        val aligner = BluetoothLyricOffsetAligner()
+        aligner.reset(doc)
+        // Small 160ms Bluetooth ticker delay -> within 350ms deadband, should not emit jitter
+        assertNull(aligner.onLyricFrame("初めてのルーブルは\n第一次参观卢浮宫", 20_859L))
+        assertNull(aligner.onLyricFrame("なんてことはなかったわ\n却并不觉得震撼", 23_172L))
+
+        // Real -1800ms offset (player sings 1.8s later than doc)
+        aligner.reset(doc)
+        assertNull(aligner.onLyricFrame("初めてのルーブルは", 22_500L))
+        val locked = aligner.onLyricFrame("なんてことはなかったわ", 24_810L)
+        assertNotNull(locked)
+        assertTrue(abs(locked!! - (-1_800L)) <= 20L, "Expected ~-1800ms, got $locked")
+
+        // Repeated chorus line within +/-15s must be ignored as ambiguous
+        aligner.reset(doc)
+        assertNull(aligner.onLyricFrame("Oh oh oh oh oh", 56_000L))
+        assertNull(aligner.onLyricFrame("Oh oh oh oh oh", 64_000L))
     }
 }

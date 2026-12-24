@@ -38,4 +38,27 @@ class LyricScorerTest {
         val score = LyricScorer.scoreCandidate("Song", "Artist", 200_000L, "Song", "Artist", 260_000L)
         assertEquals(80.0, score, 0.1)
     }
+
+    @Test
+    fun `matches parenthetical artist alias and rejects bootleg variant`() {
+        val official = LyricScorer.scoreCandidate(
+            "One Last Kiss (最后一吻)",
+            "宇多田光",
+            252_027L,
+            "One Last Kiss (最后一吻)",
+            "宇多田光 (宇多田ヒカル)",
+            252_000L,
+        )
+        assertEquals(100.0, official, 0.01)
+
+        val bootleg = LyricScorer.scoreCandidate(
+            "One Last Kiss (最后一吻)",
+            "宇多田光",
+            252_027L,
+            "One Last Kiss (最后一吻) (POP MACHINE bootleg)",
+            "Pop Machine",
+            270_000L,
+        )
+        assertEquals(0.0, bootleg, 0.01)
+    }
 }
