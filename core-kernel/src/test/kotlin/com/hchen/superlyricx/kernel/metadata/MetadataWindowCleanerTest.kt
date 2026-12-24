@@ -180,4 +180,56 @@ class MetadataWindowCleanerTest {
         assertTrue(frame2.pollutionDetected)
         assertEquals("真实歌名", frame2.title)
     }
+
+    @Test
+    fun `long english title with remix parenthetical stays high confidence`() {
+        val cleaner = MetadataWindowCleaner()
+        val result = cleaner.onSnapshot(
+            MediaSnapshot(
+                packageName = "com.salt.music",
+                title = "We Don't Talk Anymore (Mr. Collipark Remix)",
+                artist = "Charlie Puth/Selena Gomez/Mr. Collipark",
+                durationMs = 254_400L,
+                timestampMs = 1_000L,
+            )
+        )
+        assertEquals(MetadataConfidence.HIGH, result.confidence)
+        assertFalse(result.pollutionDetected)
+    }
+
+    @Test
+    fun `mid-song bluetooth credit lines recover title and artist from artist field`() {
+        val cleaner = MetadataWindowCleaner()
+        val dur = 303_310L
+        cleaner.onSnapshot(
+            MediaSnapshot(
+                packageName = "com.salt.music",
+                title = "词：阿信",
+                artist = "五月天/孙燕姿 - 温柔 #MaydayBlue20th",
+                durationMs = dur,
+                timestampMs = 1_000L,
+            )
+        )
+        cleaner.onSnapshot(
+            MediaSnapshot(
+                packageName = "com.salt.music",
+                title = "曲：阿信",
+                artist = "五月天/孙燕姿 - 温柔 #MaydayBlue20th",
+                durationMs = dur,
+                timestampMs = 2_000L,
+            )
+        )
+        val polluted = cleaner.onSnapshot(
+            MediaSnapshot(
+                packageName = "com.salt.music",
+                title = "制作：五月天",
+                artist = "五月天/孙燕姿 - 温柔 #MaydayBlue20th",
+                durationMs = dur,
+                timestampMs = 3_000L,
+            )
+        )
+        assertTrue(polluted.pollutionDetected)
+        assertEquals("温柔 #MaydayBlue20th", polluted.title)
+        assertEquals("五月天/孙燕姿", polluted.artist)
+    }
 }

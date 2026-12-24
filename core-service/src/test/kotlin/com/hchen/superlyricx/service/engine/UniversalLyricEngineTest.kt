@@ -313,4 +313,177 @@ class UniversalLyricEngineTest {
         assertEquals("先说谎的人", resolvedTitle)
         assertEquals(EngineResolutionState.MATCHED, engine.currentStatus().resolutionState)
     }
+
+    @Test
+    fun `pollution detected mid-fetch preserves clean first-frame metadata result`() {
+        val queued = ArrayList<Runnable>()
+        val deferredExecutor = object : AbstractExecutorService() {
+            override fun shutdown() = Unit
+            override fun shutdownNow(): List<Runnable> = emptyList()
+            override fun isShutdown(): Boolean = false
+            override fun isTerminated(): Boolean = false
+            override fun awaitTermination(timeout: Long, unit: TimeUnit): Boolean = true
+            override fun execute(command: Runnable) {
+                queued += command
+            }
+        }
+        val doc = LyricDoc(
+            lines = listOf(LyricLine(12_958L, 16_000L, "走在风中 今天阳光")),
+            title = "温柔 #MaydayBlue20th",
+            artist = "五月天/孙燕姿",
+            durationMs = 303_310L,
+        )
+        val fetcher = MultiSourceLyricFetcher(
+            providers = listOf(object : OnlineLyricProvider {
+                override val name = "QQMusic"
+                override val catalog = LyricCatalog.QQ
+                override fun fetch(identity: TrackIdentity, cache: LyricCacheStore?) = LyricOutcome.Success(doc)
+            })
+        )
+        var audioOpened = false
+        var resolvedTitle: String? = null
+        var resolvedSource: EngineLyricSource? = null
+        val engine = UniversalLyricEngine(
+            lyricFetcher = fetcher,
+            recognitionOrchestrator = RecognitionOrchestrator(),
+            audioSourceFactory = {
+                audioOpened = true
+                null
+            },
+            settingsProvider = {
+                EngineSettings(
+                    privilegedCaptureEnabled = true,
+                    recognitionMode = RecognitionEngineMode.DUAL,
+                    offsetCalibrationEnabled = false,
+                )
+            },
+            callback = object : UniversalLyricEngine.Callback {
+                override fun isNativePublisher(packageName: String) = false
+                override fun currentPlaybackPositionMs(packageName: String) = 762L
+                override fun isPlaying(packageName: String) = true
+                override fun uidForPackage(packageName: String) = 10380
+                override fun onEngineLyricResolved(packageName: String, doc: LyricDoc, offsetMs: Long, source: EngineLyricSource) {
+                    resolvedTitle = doc.title
+                    resolvedSource = source
+                }
+
+                override fun onEngineOffsetCalibrated(packageName: String, offsetMs: Long) = Unit
+                override fun onStatusUpdated(snapshot: EngineStatusSnapshot) = Unit
+            },
+            executor = deferredExecutor,
+            audioExecutor = DirectExecutor(),
+        )
+
+        // Frame 0: clean track metadata starts RESOLVING_METADATA
+        engine.onMediaSnapshot(
+            MediaSnapshot("com.salt.music", title = "温柔 #MaydayBlue20th", artist = "五月天/孙燕姿", durationMs = 303_310L, timestampMs = 1_000L)
+        )
+        // Frame 1 & Frame 2: player writes Bluetooth lyrics into title before QQMusic responds
+        engine.onMediaSnapshot(
+            MediaSnapshot("com.salt.music", title = "温柔 #MaydayBlue20th - 五月天/孙燕姿", artist = "五月天/孙燕姿 - 温柔 #MaydayBlue20th", durationMs = 303_310L, timestampMs = 1_200L)
+        )
+        engine.onMediaSnapshot(
+            MediaSnapshot("com.salt.music", title = "词：阿信", artist = "五月天/孙燕姿 - 温柔 #MaydayBlue20th", durationMs = 303_310L, timestampMs = 1_760L)
+        )
+        assertFalse(audioOpened, "Should not abort in-flight clean metadata fetch to start audio capture")
+
+        // Now the in-flight QQMusic fetch completes
+        queued.forEach { it.run() }
+
+        assertEquals("温柔 #MaydayBlue20th", resolvedTitle)
+        assertEquals(EngineLyricSource.METADATA_ONLINE, resolvedSource)
+        assertEquals(EngineResolutionState.MATCHED, engine.currentStatus().resolutionState)
+        assertTrue(engine.currentStatus().pollutionDetected)
+    }
+
+    @Test
+    fun `audio recognition miss falls back to restored metadata search`() {
+        val doc = LyricDoc(
+            lines = listOf(LyricLine(0L, 5_000L, "走在风中 今天阳光")),
+            title = "温柔 #MaydayBlue20th",
+            artist = "五月天/孙燕姿",
+            durationMs = 303_310L,
+        )
+        val fetcher = MultiSourceLyricFetcher(
+            providers = listOf(object : OnlineLyricProvider {
+                override val name = "QQMusic"
+                override val catalog = LyricCatalog.QQ
+                override fun fetch(identity: TrackIdentity, cache: LyricCacheStore?): LyricOutcome {
+                    return if (identity.title == "温柔 #MaydayBlue20th") LyricOutcome.Success(doc)
+                    else LyricOutcome.TransientFailure(null)
+                }
+            })
+        )
+        val missRecognizer = object : AudioRecognitionProvider {
+            override val name = "Shazam"
+            override fun recognize(request: RecognitionRequest): RecognitionResult? = null
+        }
+        var resolvedTitle: String? = null
+        val engine = UniversalLyricEngine(
+            lyricFetcher = fetcher,
+            recognitionOrchestrator = RecognitionOrchestrator(shazam = missRecognizer, neteaseAfp = missRecognizer),
+            captureController = ProgressiveCaptureController(),
+            audioSourceFactory = { ArrayPcmSource(richAudio(4)) },
+            settingsProvider = {
+                EngineSettings(
+                    privilegedCaptureEnabled = true,
+                    recognitionMode = RecognitionEngineMode.SHAZAM,
+                    offsetCalibrationEnabled = false,
+                )
+            },
+            callback = object : UniversalLyricEngine.Callback {
+                override fun isNativePublisher(packageName: String) = false
+                override fun currentPlaybackPositionMs(packageName: String) = 20_000L
+                override fun isPlaying(packageName: String) = true
+                override fun uidForPackage(packageName: String) = 10380
+                override fun onEngineLyricResolved(packageName: String, doc: LyricDoc, offsetMs: Long, source: EngineLyricSource) {
+                    resolvedTitle = doc.title
+                }
+
+                override fun onEngineOffsetCalibrated(packageName: String, offsetMs: Long) = Unit
+                override fun onStatusUpdated(snapshot: EngineStatusSnapshot) = Unit
+            },
+            executor = DirectExecutor(),
+            audioExecutor = DirectExecutor(),
+        )
+
+        // Joined mid-song when title is already a lyric credit line (LOW confidence)
+        engine.onMediaSnapshot(
+            MediaSnapshot(
+                packageName = "com.salt.music",
+                title = "词：阿信",
+                artist = "五月天/孙燕姿 - 温柔 #MaydayBlue20th",
+                durationMs = 303_310L,
+                notifTitle = "温柔 #MaydayBlue20th",
+                notifText = "五月天/孙燕姿",
+                timestampMs = 1_000L,
+            )
+        )
+        // Next credit line triggers pollution & restores title from notifTitle/artist field, then audio recognition misses -> metadata fallback succeeds
+        engine.onMediaSnapshot(
+            MediaSnapshot(
+                packageName = "com.salt.music",
+                title = "曲：阿信",
+                artist = "五月天/孙燕姿 - 温柔 #MaydayBlue20th",
+                durationMs = 303_310L,
+                notifTitle = "温柔 #MaydayBlue20th",
+                notifText = "五月天/孙燕姿",
+                timestampMs = 2_000L,
+            )
+        )
+        engine.onMediaSnapshot(
+            MediaSnapshot(
+                packageName = "com.salt.music",
+                title = "制作：五月天",
+                artist = "五月天/孙燕姿 - 温柔 #MaydayBlue20th",
+                durationMs = 303_310L,
+                notifTitle = "温柔 #MaydayBlue20th",
+                notifText = "五月天/孙燕姿",
+                timestampMs = 3_000L,
+            )
+        )
+
+        assertEquals("温柔 #MaydayBlue20th", resolvedTitle)
+        assertEquals(EngineResolutionState.MATCHED, engine.currentStatus().resolutionState)
+    }
 }

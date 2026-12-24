@@ -89,6 +89,9 @@ class UniversalLyricEngine @JvmOverloads constructor(
     private var lastMatchedDoc: LyricDoc? = null
 
     @Volatile
+    private var latestCleaned: CleanedMetadata? = null
+
+    @Volatile
     private var currentStatus: EngineStatusSnapshot = EngineStatusSnapshot()
 
     fun currentStatus(): EngineStatusSnapshot = currentStatus
@@ -107,6 +110,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
         activePackage = packageName
         lastMatchedIdentity = null
         lastMatchedDoc = null
+        latestCleaned = null
         offsetSmoother.reset()
         publishStatus(
             EngineStatusSnapshot(
@@ -139,6 +143,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
             activePackage = ""
             lastMatchedIdentity = null
             lastMatchedDoc = null
+            latestCleaned = null
             offsetSmoother.reset()
             publishStatus(EngineStatusSnapshot(updatedAtMs = wallClockMs()))
         }
@@ -159,6 +164,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
             activePackage = pkg
             lastMatchedIdentity = null
             lastMatchedDoc = null
+            latestCleaned = cleaned
             offsetSmoother.reset()
             callback.onEngineTrackChanged(pkg)
             SlxLog.d(
@@ -170,12 +176,35 @@ class UniversalLyricEngine @JvmOverloads constructor(
             return
         }
 
-        // Same track, but pollution was just detected on a later frame -> upgrade to audio fingerprinting.
+        latestCleaned = cleaned
+
+        // Same track, and Bluetooth lyric pollution was just detected on a later frame.
         if (cleaned.pollutionDetected && !currentStatus.pollutionDetected) {
-            val trackEpoch = trackEpochSeq.incrementAndGet()
-            cancelAllCaptures()
-            SlxLog.i(SlxLog.DIAG_TAG, "Bluetooth lyric pollution detected for $pkg; launching audio recognition")
-            triggerAudioRecognition(trackEpoch, cleaned, snapshot.artHash, existingDoc = lastMatchedDoc)
+            publishStatus(currentStatus.copy(pollutionDetected = true, updatedAtMs = wallClockMs()))
+            val state = currentStatus.resolutionState
+            val hasCleanMetadataPipeline =
+                state == EngineResolutionState.RESOLVING_METADATA ||
+                    state == EngineResolutionState.MATCHED ||
+                    state == EngineResolutionState.NO_LYRICS
+            if (hasCleanMetadataPipeline) {
+                // Keep the in-flight first-frame metadata fetch or already-matched lyrics intact.
+                // If an in-flight metadata fetch fails, it automatically falls back to audio recognition.
+                SlxLog.i(
+                    SlxLog.DIAG_TAG,
+                    "Bluetooth lyric pollution detected for $pkg while $state; preserving clean metadata pipeline",
+                )
+            } else if (state != EngineResolutionState.AUDIO_CAPTURING) {
+                val trackEpoch = trackEpochSeq.incrementAndGet()
+                cancelAllCaptures()
+                SlxLog.i(SlxLog.DIAG_TAG, "Bluetooth lyric pollution detected for $pkg; launching audio recognition")
+                triggerAudioRecognition(
+                    trackEpoch = trackEpoch,
+                    cleaned = cleaned,
+                    artHash = snapshot.artHash,
+                    existingDoc = lastMatchedDoc,
+                    metadataAlreadyTried = false,
+                )
+            }
         }
     }
 
@@ -216,7 +245,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
                             EngineStatusSnapshot(
                                 activePackage = pkg,
                                 resolutionState = EngineResolutionState.MATCHED,
-                                pollutionDetected = false,
+                                pollutionDetected = currentStatus.pollutionDetected || cleaned.pollutionDetected,
                                 lyricSource = EngineLyricSource.METADATA_ONLINE,
                                 offsetMs = 0L,
                                 title = cleaned.title,
@@ -244,7 +273,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
                             EngineStatusSnapshot(
                                 activePackage = pkg,
                                 resolutionState = EngineResolutionState.NO_LYRICS,
-                                pollutionDetected = false,
+                                pollutionDetected = currentStatus.pollutionDetected || cleaned.pollutionDetected,
                                 lyricSource = EngineLyricSource.METADATA_ONLINE,
                                 offsetMs = 0L,
                                 title = cleaned.title,
@@ -257,18 +286,25 @@ class UniversalLyricEngine @JvmOverloads constructor(
                     is LyricOutcome.TransientFailure, is LyricOutcome.Unsupported -> {
                         // Never fabricate instrumental placeholder; fall back to audio fingerprinting if enabled.
                         val settings = settingsProvider()
+                        val effectiveCleaned = latestCleaned?.takeIf { it.packageName == pkg } ?: cleaned
                         if (settings.privilegedCaptureEnabled && settings.recognitionMode != RecognitionEngineMode.OFF) {
-                            triggerAudioRecognition(trackEpoch, cleaned, artHash, existingDoc = null)
+                            triggerAudioRecognition(
+                                trackEpoch = trackEpoch,
+                                cleaned = effectiveCleaned,
+                                artHash = artHash,
+                                existingDoc = null,
+                                metadataAlreadyTried = true,
+                            )
                         } else {
                             publishStatus(
                                 EngineStatusSnapshot(
                                     activePackage = pkg,
                                     resolutionState = EngineResolutionState.TRANSIENT_FAILURE,
-                                    pollutionDetected = cleaned.pollutionDetected,
+                                    pollutionDetected = currentStatus.pollutionDetected || effectiveCleaned.pollutionDetected,
                                     lyricSource = EngineLyricSource.NONE,
                                     offsetMs = 0L,
-                                    title = cleaned.title,
-                                    artist = cleaned.artist,
+                                    title = effectiveCleaned.title,
+                                    artist = effectiveCleaned.artist,
                                     updatedAtMs = wallClockMs(),
                                 )
                             )
@@ -277,7 +313,13 @@ class UniversalLyricEngine @JvmOverloads constructor(
                 }
             }
         } else {
-            triggerAudioRecognition(trackEpoch, cleaned, artHash, existingDoc = null)
+            triggerAudioRecognition(
+                trackEpoch = trackEpoch,
+                cleaned = cleaned,
+                artHash = artHash,
+                existingDoc = null,
+                metadataAlreadyTried = false,
+            )
         }
     }
 
@@ -286,20 +328,14 @@ class UniversalLyricEngine @JvmOverloads constructor(
         cleaned: CleanedMetadata,
         artHash: Long,
         existingDoc: LyricDoc?,
+        metadataAlreadyTried: Boolean,
     ) {
         val pkg = cleaned.packageName
         val settings = settingsProvider()
         if (!settings.privilegedCaptureEnabled || settings.recognitionMode == RecognitionEngineMode.OFF) {
             // Smooth fallback to restored metadata when recognition is disabled
-            if (existingDoc == null && cleaned.title.isNotBlank()) {
-                executor.execute {
-                    if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg)) return@execute
-                    val outcome = lyricFetcher.fetch(cleaned.identity) { trackEpochSeq.get() != trackEpoch }
-                    if (outcome is LyricOutcome.Success && trackEpochSeq.get() == trackEpoch && !callback.isNativePublisher(pkg)) {
-                        lastMatchedDoc = outcome.doc
-                        callback.onEngineLyricResolved(pkg, outcome.doc, 0L, EngineLyricSource.METADATA_ONLINE)
-                    }
-                }
+            if (existingDoc == null && !metadataAlreadyTried && cleaned.title.isNotBlank()) {
+                fallbackToMetadataFetch(trackEpoch, cleaned)
             }
             return
         }
@@ -308,7 +344,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
             EngineStatusSnapshot(
                 activePackage = pkg,
                 resolutionState = EngineResolutionState.AUDIO_CAPTURING,
-                pollutionDetected = cleaned.pollutionDetected,
+                pollutionDetected = currentStatus.pollutionDetected || cleaned.pollutionDetected,
                 lyricSource = currentStatus.lyricSource,
                 offsetMs = offsetSmoother.current(),
                 title = cleaned.title,
@@ -324,12 +360,17 @@ class UniversalLyricEngine @JvmOverloads constructor(
             val source = audioSourceFactory(uid)
             if (source == null) {
                 SlxLog.w(SlxLog.DIAG_TAG, "Audio capture unavailable for pkg=$pkg uid=$uid")
-                publishStatus(
-                    currentStatus.copy(
-                        resolutionState = EngineResolutionState.TRANSIENT_FAILURE,
-                        updatedAtMs = wallClockMs(),
+                val fallback = latestCleaned?.takeIf { it.packageName == pkg } ?: cleaned
+                if (existingDoc == null && !metadataAlreadyTried && fallback.title.isNotBlank()) {
+                    fallbackToMetadataFetch(trackEpoch, fallback)
+                } else {
+                    publishStatus(
+                        currentStatus.copy(
+                            resolutionState = if (existingDoc != null) EngineResolutionState.MATCHED else EngineResolutionState.TRANSIENT_FAILURE,
+                            updatedAtMs = wallClockMs(),
+                        )
                     )
-                )
+                }
                 return@execute
             }
 
@@ -382,13 +423,23 @@ class UniversalLyricEngine @JvmOverloads constructor(
             if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg)) return@execute
             val rec = matched
             if (rec == null) {
-                // Keep any existing high-scoring result; never fake PureMusicDoc on miss/timeout.
-                publishStatus(
-                    currentStatus.copy(
-                        resolutionState = if (existingDoc != null) EngineResolutionState.MATCHED else EngineResolutionState.TRANSIENT_FAILURE,
-                        updatedAtMs = wallClockMs(),
+                // Keep any existing high-scoring result; if recognition missed and we have not yet
+                // tried metadata search, fall back to cleaned/restored metadata before giving up.
+                val fallback = latestCleaned?.takeIf { it.packageName == pkg } ?: cleaned
+                if (existingDoc == null && !metadataAlreadyTried && fallback.title.isNotBlank()) {
+                    SlxLog.d(
+                        SlxLog.DIAG_TAG,
+                        "Audio recognition missed for pkg=$pkg; falling back to metadata search for \"${fallback.title}\"",
                     )
-                )
+                    fallbackToMetadataFetch(trackEpoch, fallback)
+                } else {
+                    publishStatus(
+                        currentStatus.copy(
+                            resolutionState = if (existingDoc != null) EngineResolutionState.MATCHED else EngineResolutionState.TRANSIENT_FAILURE,
+                            updatedAtMs = wallClockMs(),
+                        )
+                    )
+                }
                 return@execute
             }
 
@@ -481,6 +532,78 @@ class UniversalLyricEngine @JvmOverloads constructor(
                             resolutionState = if (existingDoc != null) EngineResolutionState.MATCHED else EngineResolutionState.TRANSIENT_FAILURE,
                             title = rec.title,
                             artist = rec.artist,
+                            updatedAtMs = wallClockMs(),
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun fallbackToMetadataFetch(trackEpoch: Long, cleaned: CleanedMetadata) {
+        val pkg = cleaned.packageName
+        executor.execute {
+            if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg)) return@execute
+            val outcome = try {
+                lyricFetcher.fetch(cleaned.identity) { trackEpochSeq.get() != trackEpoch }
+            } catch (t: Throwable) {
+                SlxLog.e(SlxLog.DIAG_TAG, "Unexpected error during metadata fallback for \"${cleaned.title}\"", t)
+                LyricOutcome.TransientFailure(t)
+            }
+            if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg)) return@execute
+            when (outcome) {
+                is LyricOutcome.Success -> {
+                    lastMatchedIdentity = cleaned.identity
+                    lastMatchedDoc = outcome.doc
+                    callback.onEngineLyricResolved(pkg, outcome.doc, 0L, EngineLyricSource.METADATA_ONLINE)
+                    publishStatus(
+                        EngineStatusSnapshot(
+                            activePackage = pkg,
+                            resolutionState = EngineResolutionState.MATCHED,
+                            pollutionDetected = currentStatus.pollutionDetected || cleaned.pollutionDetected,
+                            lyricSource = EngineLyricSource.METADATA_ONLINE,
+                            offsetMs = 0L,
+                            title = cleaned.title,
+                            artist = cleaned.artist,
+                            updatedAtMs = wallClockMs(),
+                        )
+                    )
+                }
+
+                is LyricOutcome.NoLyrics -> {
+                    val pureDoc = PureMusicDoc.create(
+                        title = cleaned.title,
+                        artist = cleaned.artist,
+                        album = cleaned.album,
+                        durationMs = cleaned.durationMs,
+                        lyricId = cleaned.identity.stableId,
+                    )
+                    lastMatchedDoc = pureDoc
+                    callback.onEngineLyricResolved(pkg, pureDoc, 0L, EngineLyricSource.METADATA_ONLINE)
+                    publishStatus(
+                        EngineStatusSnapshot(
+                            activePackage = pkg,
+                            resolutionState = EngineResolutionState.NO_LYRICS,
+                            pollutionDetected = currentStatus.pollutionDetected || cleaned.pollutionDetected,
+                            lyricSource = EngineLyricSource.METADATA_ONLINE,
+                            offsetMs = 0L,
+                            title = cleaned.title,
+                            artist = cleaned.artist,
+                            updatedAtMs = wallClockMs(),
+                        )
+                    )
+                }
+
+                is LyricOutcome.TransientFailure, is LyricOutcome.Unsupported -> {
+                    publishStatus(
+                        EngineStatusSnapshot(
+                            activePackage = pkg,
+                            resolutionState = EngineResolutionState.TRANSIENT_FAILURE,
+                            pollutionDetected = currentStatus.pollutionDetected || cleaned.pollutionDetected,
+                            lyricSource = EngineLyricSource.NONE,
+                            offsetMs = 0L,
+                            title = cleaned.title,
+                            artist = cleaned.artist,
                             updatedAtMs = wallClockMs(),
                         )
                     )

@@ -340,6 +340,23 @@ class MetadataWindowCleaner {
             cleanField(snapshot.displaySubtitle),
         )
 
+        // Mid-song Bluetooth lyric fallback: when even frame 0 was already a lyric/credit line
+        // and notification/displayTitle did not preserve the title, many players put
+        // "Artist - Title" into the artist field while streaming lyrics in title.
+        if (firstFrameLooksPolluted &&
+            (restoredTitle == state.firstFrameTitle || looksLikeLyricLine(restoredTitle))
+        ) {
+            val rawArtistField = cleanField(snapshot.artist)
+            val splitMatch = TITLE_ARTIST_SPLIT.find(rawArtistField)
+            if (splitMatch != null) {
+                val leftArtist = splitMatch.groupValues[1].trim()
+                val rightTitle = cleanTitleNoise(splitMatch.groupValues[2].trim())
+                if (leftArtist.isNotEmpty() && rightTitle.isNotEmpty() && !looksLikeLyricLine(rightTitle)) {
+                    return ResolvedFields(title = rightTitle, artist = leftArtist, album = album)
+                }
+            }
+        }
+
         return splitAndClean(restoredTitle, restoredArtist, album)
     }
 
@@ -385,9 +402,17 @@ class MetadataWindowCleaner {
     private fun looksLikeLyricLine(text: String): Boolean {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return false
-        if (trimmed.startsWith("♪") || trimmed.startsWith("♫") || trimmed.startsWith("🎵")) return true
-        // Very long sentence with multiple spaces/commas is often a lyric line rather than a song title.
-        if (trimmed.length >= 42 && (trimmed.count { it == ' ' } >= 6 || trimmed.contains('，'))) {
+        if (trimmed.startsWith("♪") || trimmed.startsWith("♫") || trimmed.startsWith("🎵") || trimmed.startsWith("🎶")) {
+            return true
+        }
+        if (CREDIT_LINE_REGEX.containsMatchIn(trimmed)) return true
+        // Strip parenthetical modifiers like "(Mr. Collipark Remix)" or "(feat. ...)" so normal
+        // long song titles are not mistaken for lyric sentences.
+        val base = PARENTHETICAL_REGEX.replace(trimmed, " ").replace(MULTI_SPACE_REGEX, " ").trim()
+        if (base.length >= 24 && (base.contains('，') || base.contains('。') || base.contains('！'))) {
+            return true
+        }
+        if (base.length >= 48 && base.count { it == ' ' } >= 7) {
             return true
         }
         return false
@@ -404,5 +429,8 @@ class MetadataWindowCleaner {
         private val TRACK_PREFIX_REGEX = Regex("""^\s*(?:track\s*)?\d{1,3}\s*[-._]\s*""", RegexOption.IGNORE_CASE)
         private val LYRIC_PREFIX_NOISE = Regex("""^\s*[♪♫🎵🎶]+\s*""")
         private val TITLE_ARTIST_SPLIT = Regex("""^(.+?)\s+[-–—]\s+(.+?)$""")
+        private val PARENTHETICAL_REGEX = Regex("""[\(\[（【][^)\]}）】]*[\)\]）】]""")
+        private val MULTI_SPACE_REGEX = Regex("""\s+""")
+        private val CREDIT_LINE_REGEX = Regex("""^\s*(?:词|曲|作词|作曲|编曲|混音|制作|母带|和音|录音|监制|原唱|翻唱)(?:\s*/\s*\S+)?\s*[:：]""")
     }
 }
