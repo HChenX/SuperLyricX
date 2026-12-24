@@ -19,9 +19,20 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        maven("https://api.xposed.info/")
+        maven("https://jitpack.io") {
+            content {
+                includeGroupByRegex("com\\.github\\.HChenX.*")
+                includeGroup("com.github.getActivity")
+            }
+        }
     }
 }
 
 rootProject.name = "SuperLyricX"
 include(":app")
- 
+include(":core-kernel")
+include(":core-fingerprint")
+include(":core-network")
+include(":core-audio")
+include(":core-service")

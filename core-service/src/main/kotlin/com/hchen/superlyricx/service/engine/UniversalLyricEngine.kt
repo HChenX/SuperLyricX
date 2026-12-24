@@ -1,0 +1,490 @@
+package com.hchen.superlyricx.service.engine
+
+import com.hchen.superlyricx.audio.AudioPcmSource
+import com.hchen.superlyricx.audio.ProgressiveCaptureController
+import com.hchen.superlyricx.fingerprint.AudioFingerprintEngine
+import com.hchen.superlyricx.kernel.clock.OffsetSmoother
+import com.hchen.superlyricx.kernel.identity.TrackIdentity
+import com.hchen.superlyricx.kernel.metadata.CleanedMetadata
+import com.hchen.superlyricx.kernel.metadata.MediaSnapshot
+import com.hchen.superlyricx.kernel.metadata.MetadataConfidence
+import com.hchen.superlyricx.kernel.metadata.MetadataWindowCleaner
+import com.hchen.superlyricx.kernel.model.LyricDoc
+import com.hchen.superlyricx.kernel.model.PureMusicDoc
+import com.hchen.superlyricx.kernel.outcome.LyricOutcome
+import com.hchen.superlyricx.kernel.sync.EnvelopeOffsetEstimator
+import com.hchen.superlyricx.network.lyric.MultiSourceLyricFetcher
+import com.hchen.superlyricx.network.recognition.RecognitionEngineMode
+import com.hchen.superlyricx.network.recognition.RecognitionOrchestrator
+import com.hchen.superlyricx.network.recognition.RecognitionRequest
+import com.hchen.superlyricx.network.recognition.RecognitionResult
+import com.hchen.superlyricx.service.config.EngineLyricSource
+import com.hchen.superlyricx.service.config.EngineResolutionState
+import com.hchen.superlyricx.service.config.EngineSettings
+import com.hchen.superlyricx.service.config.EngineStatusSnapshot
+import com.hchen.superlyricx.service.config.SlxLog
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Universal zero-app-specific lyric resolution engine.
+ *
+ * Data flow:
+ * 1. Native SuperLyricApi publishers always take priority and pause/cancel inference & audio capture.
+ * 2. System MediaSession + Notification + artHash pass through [MetadataWindowCleaner].
+ * 3. HIGH confidence & unpolluted -> fast-path [MultiSourceLyricFetcher] -> immediate publish.
+ * 4. POLLUTED / LOW confidence / metadata miss -> on-demand short-window audio capture (3s->5s->8s)
+ *    -> pure DSP [AudioFingerprintEngine] -> [RecognitionOrchestrator] (Shazam / NetEase AFP / AudD)
+ *    -> calibrated offsetMs + exact catalog/metadata lyric fetch.
+ * 5. Fallback vocal-band [EnvelopeOffsetEstimator] when recognition yields no offset.
+ * 6. All async callbacks carry a monotonic [epoch] so track switches / pause / stop discard stale results.
+ */
+class UniversalLyricEngine @JvmOverloads constructor(
+    private val lyricFetcher: MultiSourceLyricFetcher,
+    private val recognitionOrchestrator: RecognitionOrchestrator,
+    private val captureController: ProgressiveCaptureController = ProgressiveCaptureController(),
+    private val audioSourceFactory: (Int) -> AudioPcmSource?,
+    private val settingsProvider: () -> EngineSettings,
+    private val callback: Callback,
+    private val wallClockMs: () -> Long = System::currentTimeMillis,
+    private val executor: ExecutorService = Executors.newFixedThreadPool(2) { r ->
+        Thread(r, "SLX-Engine").apply { isDaemon = true }
+    },
+) {
+    interface Callback {
+        fun isNativePublisher(packageName: String): Boolean
+        fun currentPlaybackPositionMs(packageName: String): Long
+        fun isPlaying(packageName: String): Boolean
+        fun uidForPackage(packageName: String): Int
+        fun onEngineLyricResolved(packageName: String, doc: LyricDoc, offsetMs: Long, source: EngineLyricSource)
+        fun onEngineOffsetCalibrated(packageName: String, offsetMs: Long)
+        fun onStatusUpdated(snapshot: EngineStatusSnapshot)
+    }
+
+    private val cleaner = MetadataWindowCleaner()
+    private val offsetSmoother = OffsetSmoother()
+    private val epochSeq = AtomicLong(0L)
+
+    @Volatile
+    private var activePackage: String = ""
+
+    @Volatile
+    private var lastMatchedIdentity: TrackIdentity? = null
+
+    @Volatile
+    private var lastMatchedDoc: LyricDoc? = null
+
+    @Volatile
+    private var currentStatus: EngineStatusSnapshot = EngineStatusSnapshot()
+
+    fun currentStatus(): EngineStatusSnapshot = currentStatus
+
+    fun onNativePublisherActive(packageName: String, title: String, artist: String) {
+        val nextEpoch = epochSeq.incrementAndGet()
+        captureController.cancel(nextEpoch)
+        activePackage = packageName
+        lastMatchedIdentity = null
+        lastMatchedDoc = null
+        offsetSmoother.reset()
+        publishStatus(
+            EngineStatusSnapshot(
+                activePackage = packageName,
+                resolutionState = EngineResolutionState.NATIVE_API,
+                pollutionDetected = false,
+                lyricSource = EngineLyricSource.NATIVE_API,
+                offsetMs = 0L,
+                title = title,
+                artist = artist,
+                updatedAtMs = wallClockMs(),
+            )
+        )
+    }
+
+    fun onPlaybackPausedOrStopped(packageName: String) {
+        if (activePackage == packageName) {
+            val nextEpoch = epochSeq.incrementAndGet()
+            captureController.cancel(nextEpoch)
+        }
+    }
+
+    fun onSessionCleared(packageName: String) {
+        cleaner.reset(packageName)
+        if (activePackage == packageName) {
+            val nextEpoch = epochSeq.incrementAndGet()
+            captureController.cancel(nextEpoch)
+            activePackage = ""
+            lastMatchedIdentity = null
+            lastMatchedDoc = null
+            offsetSmoother.reset()
+            publishStatus(EngineStatusSnapshot(updatedAtMs = wallClockMs()))
+        }
+    }
+
+    fun onMediaSnapshot(snapshot: MediaSnapshot) {
+        val pkg = snapshot.packageName
+        if (callback.isNativePublisher(pkg)) {
+            onNativePublisherActive(pkg, snapshot.title.orEmpty(), snapshot.artist.orEmpty())
+            return
+        }
+
+        val cleaned = cleaner.onSnapshot(snapshot)
+        val switchedPackage = activePackage != pkg
+        if (switchedPackage || cleaned.trackChanged) {
+            val epoch = epochSeq.incrementAndGet()
+            captureController.cancel(epoch)
+            activePackage = pkg
+            lastMatchedIdentity = null
+            lastMatchedDoc = null
+            offsetSmoother.reset()
+            SlxLog.d(SlxLog.DIAG_TAG, "Track switched: pkg=$pkg title=\"${cleaned.title}\" conf=${cleaned.confidence}")
+            triggerResolution(epoch, cleaned, snapshot.artHash)
+            return
+        }
+
+        // Same track, but pollution was just detected on a later frame -> upgrade to audio fingerprinting.
+        if (cleaned.pollutionDetected && !currentStatus.pollutionDetected) {
+            val epoch = epochSeq.incrementAndGet()
+            captureController.cancel(epoch)
+            SlxLog.i(SlxLog.DIAG_TAG, "Bluetooth lyric pollution detected for $pkg; launching audio recognition")
+            triggerAudioRecognition(epoch, cleaned, snapshot.artHash, existingDoc = lastMatchedDoc)
+        }
+    }
+
+    private fun triggerResolution(epoch: Long, cleaned: CleanedMetadata, artHash: Long) {
+        val pkg = cleaned.packageName
+        if (cleaned.confidence == MetadataConfidence.HIGH && !cleaned.pollutionDetected) {
+            publishStatus(
+                EngineStatusSnapshot(
+                    activePackage = pkg,
+                    resolutionState = EngineResolutionState.RESOLVING_METADATA,
+                    pollutionDetected = false,
+                    lyricSource = EngineLyricSource.NONE,
+                    offsetMs = 0L,
+                    title = cleaned.title,
+                    artist = cleaned.artist,
+                    updatedAtMs = wallClockMs(),
+                )
+            )
+
+            executor.execute {
+                if (epochSeq.get() != epoch || callback.isNativePublisher(pkg)) return@execute
+                when (val outcome = lyricFetcher.fetch(cleaned.identity) { epochSeq.get() != epoch }) {
+                    is LyricOutcome.Success -> {
+                        if (epochSeq.get() != epoch || callback.isNativePublisher(pkg)) return@execute
+                        lastMatchedIdentity = cleaned.identity
+                        lastMatchedDoc = outcome.doc
+                        callback.onEngineLyricResolved(pkg, outcome.doc, 0L, EngineLyricSource.METADATA_ONLINE)
+                        publishStatus(
+                            EngineStatusSnapshot(
+                                activePackage = pkg,
+                                resolutionState = EngineResolutionState.MATCHED,
+                                pollutionDetected = false,
+                                lyricSource = EngineLyricSource.METADATA_ONLINE,
+                                offsetMs = 0L,
+                                title = cleaned.title,
+                                artist = cleaned.artist,
+                                updatedAtMs = wallClockMs(),
+                            )
+                        )
+                        // Optional lightweight vocal-band envelope offset calibration in background
+                        if (settingsProvider().offsetCalibrationEnabled && settingsProvider().privilegedCaptureEnabled) {
+                            scheduleEnvelopeCalibration(epoch, pkg, outcome.doc)
+                        }
+                    }
+
+                    is LyricOutcome.NoLyrics -> {
+                        if (epochSeq.get() != epoch || callback.isNativePublisher(pkg)) return@execute
+                        val pureDoc = PureMusicDoc.create(
+                            title = cleaned.title,
+                            artist = cleaned.artist,
+                            album = cleaned.album,
+                            durationMs = cleaned.durationMs,
+                            lyricId = cleaned.identity.stableId,
+                        )
+                        lastMatchedDoc = pureDoc
+                        callback.onEngineLyricResolved(pkg, pureDoc, 0L, EngineLyricSource.METADATA_ONLINE)
+                        publishStatus(
+                            EngineStatusSnapshot(
+                                activePackage = pkg,
+                                resolutionState = EngineResolutionState.NO_LYRICS,
+                                pollutionDetected = false,
+                                lyricSource = EngineLyricSource.METADATA_ONLINE,
+                                offsetMs = 0L,
+                                title = cleaned.title,
+                                artist = cleaned.artist,
+                                updatedAtMs = wallClockMs(),
+                            )
+                        )
+                    }
+
+                    is LyricOutcome.TransientFailure, is LyricOutcome.Unsupported -> {
+                        // Never fabricate instrumental placeholder; fall back to audio fingerprinting if enabled.
+                        if (epochSeq.get() != epoch || callback.isNativePublisher(pkg)) return@execute
+                        val settings = settingsProvider()
+                        if (settings.privilegedCaptureEnabled && settings.recognitionMode != RecognitionEngineMode.OFF) {
+                            triggerAudioRecognition(epoch, cleaned, artHash, existingDoc = null)
+                        } else {
+                            publishStatus(
+                                EngineStatusSnapshot(
+                                    activePackage = pkg,
+                                    resolutionState = EngineResolutionState.TRANSIENT_FAILURE,
+                                    pollutionDetected = cleaned.pollutionDetected,
+                                    lyricSource = EngineLyricSource.NONE,
+                                    offsetMs = 0L,
+                                    title = cleaned.title,
+                                    artist = cleaned.artist,
+                                    updatedAtMs = wallClockMs(),
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            triggerAudioRecognition(epoch, cleaned, artHash, existingDoc = null)
+        }
+    }
+
+    private fun triggerAudioRecognition(
+        epoch: Long,
+        cleaned: CleanedMetadata,
+        artHash: Long,
+        existingDoc: LyricDoc?,
+    ) {
+        val pkg = cleaned.packageName
+        val settings = settingsProvider()
+        if (!settings.privilegedCaptureEnabled || settings.recognitionMode == RecognitionEngineMode.OFF) {
+            // Smooth fallback to restored metadata when recognition is disabled
+            if (existingDoc == null && cleaned.title.isNotBlank()) {
+                executor.execute {
+                    if (epochSeq.get() != epoch || callback.isNativePublisher(pkg)) return@execute
+                    val outcome = lyricFetcher.fetch(cleaned.identity) { epochSeq.get() != epoch }
+                    if (outcome is LyricOutcome.Success && epochSeq.get() == epoch && !callback.isNativePublisher(pkg)) {
+                        lastMatchedDoc = outcome.doc
+                        callback.onEngineLyricResolved(pkg, outcome.doc, 0L, EngineLyricSource.METADATA_ONLINE)
+                    }
+                }
+            }
+            return
+        }
+
+        publishStatus(
+            EngineStatusSnapshot(
+                activePackage = pkg,
+                resolutionState = EngineResolutionState.AUDIO_CAPTURING,
+                pollutionDetected = cleaned.pollutionDetected,
+                lyricSource = currentStatus.lyricSource,
+                offsetMs = offsetSmoother.current(),
+                title = cleaned.title,
+                artist = cleaned.artist,
+                updatedAtMs = wallClockMs(),
+            )
+        )
+
+        executor.execute {
+            if (epochSeq.get() != epoch || callback.isNativePublisher(pkg) || !callback.isPlaying(pkg)) return@execute
+            val uid = callback.uidForPackage(pkg)
+            val source = audioSourceFactory(uid)
+            if (source == null) {
+                SlxLog.w(SlxLog.DIAG_TAG, "Audio capture unavailable for pkg=$pkg uid=$uid")
+                publishStatus(
+                    currentStatus.copy(
+                        resolutionState = EngineResolutionState.TRANSIENT_FAILURE,
+                        updatedAtMs = wallClockMs(),
+                    )
+                )
+                return@execute
+            }
+
+            val cacheKey = if (artHash != 0L && cleaned.durationMs > 0L) {
+                "${pkg}_${artHash}_${cleaned.durationMs / 1000L}"
+            } else {
+                null
+            }
+
+            var matched: RecognitionResult? = null
+            var matchedWindowStartPosMs = 0L
+            var matchedPcm: FloatArray? = null
+
+            captureController.capture(
+                epoch = epoch,
+                source = source,
+                playbackPositionProvider = { callback.currentPlaybackPositionMs(pkg) },
+            ) { window ->
+                if (epochSeq.get() != epoch || callback.isNativePublisher(pkg)) return@capture true
+                val bundle = AudioFingerprintEngine.extract(
+                    pcmMono = window.pcmMono,
+                    sampleRate = window.sampleRate,
+                    includeShazam = settings.recognitionMode != RecognitionEngineMode.NETEASE_AFP,
+                    includeNeteaseAfp = settings.recognitionMode != RecognitionEngineMode.SHAZAM,
+                ) ?: return@capture false
+
+                val req = RecognitionRequest(
+                    pcmMono16k = window.pcmMono,
+                    sampleRate = window.sampleRate,
+                    bundle = bundle,
+                    capturedPlaybackPositionMs = window.windowStartPlaybackPosMs,
+                    captureStartWallMs = window.captureWallMs,
+                    cacheKey = cacheKey,
+                )
+                val res = recognitionOrchestrator.recognize(settings.recognitionMode, req) {
+                    epochSeq.get() != epoch
+                }
+                if (res != null) {
+                    matched = res
+                    matchedWindowStartPosMs = window.windowStartPlaybackPosMs
+                    matchedPcm = window.pcmMono
+                    true
+                } else {
+                    false
+                }
+            }
+
+            if (epochSeq.get() != epoch || callback.isNativePublisher(pkg)) return@execute
+            val rec = matched
+            if (rec == null) {
+                // Keep any existing high-scoring result; never fake PureMusicDoc on miss/timeout.
+                publishStatus(
+                    currentStatus.copy(
+                        resolutionState = if (existingDoc != null) EngineResolutionState.MATCHED else EngineResolutionState.TRANSIENT_FAILURE,
+                        updatedAtMs = wallClockMs(),
+                    )
+                )
+                return@execute
+            }
+
+            val recognizedIdentity = TrackIdentity(
+                source = pkg,
+                stableId = rec.sourceTrackId?.let { "${rec.providerName.lowercase()}:$it" } ?: cleaned.identity.stableId,
+                title = rec.title,
+                artist = rec.artist,
+                durationMs = if (rec.durationMs > 0L) rec.durationMs else cleaned.durationMs,
+                catalogId = rec.toCatalogId(),
+            )
+
+            var calibratedOffset = 0L
+            val recMatchOffsetMs = rec.matchOffsetMs
+            if (settings.offsetCalibrationEnabled && recMatchOffsetMs != null && matchedWindowStartPosMs >= 0L) {
+                val rawOffset = recMatchOffsetMs - matchedWindowStartPosMs
+                calibratedOffset = offsetSmoother.update(rawOffset, highConfidence = true) ?: 0L
+            }
+
+            val lyricSource = when (rec.providerName) {
+                "Shazam" -> EngineLyricSource.SHAZAM
+                "NeteaseAFP" -> EngineLyricSource.NETEASE_AFP
+                "AudD" -> EngineLyricSource.AUDD
+                else -> EngineLyricSource.METADATA_ONLINE
+            }
+
+            when (val outcome = lyricFetcher.fetch(recognizedIdentity) { epochSeq.get() != epoch }) {
+                is LyricOutcome.Success -> {
+                    if (epochSeq.get() != epoch || callback.isNativePublisher(pkg)) return@execute
+                    // If recognition didn't supply matchOffsetMs, try lightweight vocal-band envelope fallback
+                    val pcm = matchedPcm
+                    if (settings.offsetCalibrationEnabled && rec.matchOffsetMs == null && pcm != null) {
+                        val est = EnvelopeOffsetEstimator.estimate(
+                            pcmMono = pcm,
+                            sampleRate = 16_000,
+                            windowStartMs = matchedWindowStartPosMs,
+                            doc = outcome.doc,
+                        )
+                        if (est.accepted) {
+                            calibratedOffset = offsetSmoother.update(est.offsetMs, highConfidence = false) ?: 0L
+                        }
+                    }
+
+                    lastMatchedIdentity = recognizedIdentity
+                    lastMatchedDoc = outcome.doc
+                    callback.onEngineLyricResolved(pkg, outcome.doc, calibratedOffset, lyricSource)
+                    publishStatus(
+                        EngineStatusSnapshot(
+                            activePackage = pkg,
+                            resolutionState = EngineResolutionState.MATCHED,
+                            pollutionDetected = cleaned.pollutionDetected,
+                            lyricSource = lyricSource,
+                            offsetMs = calibratedOffset,
+                            title = rec.title,
+                            artist = rec.artist,
+                            updatedAtMs = wallClockMs(),
+                        )
+                    )
+                }
+
+                is LyricOutcome.NoLyrics -> {
+                    if (epochSeq.get() != epoch || callback.isNativePublisher(pkg)) return@execute
+                    val pure = PureMusicDoc.create(
+                        title = rec.title,
+                        artist = rec.artist,
+                        album = rec.album,
+                        durationMs = recognizedIdentity.durationMs,
+                        lyricId = recognizedIdentity.stableId,
+                    )
+                    lastMatchedDoc = pure
+                    callback.onEngineLyricResolved(pkg, pure, 0L, lyricSource)
+                    publishStatus(
+                        EngineStatusSnapshot(
+                            activePackage = pkg,
+                            resolutionState = EngineResolutionState.NO_LYRICS,
+                            pollutionDetected = cleaned.pollutionDetected,
+                            lyricSource = lyricSource,
+                            offsetMs = 0L,
+                            title = rec.title,
+                            artist = rec.artist,
+                            updatedAtMs = wallClockMs(),
+                        )
+                    )
+                }
+
+                is LyricOutcome.TransientFailure, is LyricOutcome.Unsupported -> {
+                    if (epochSeq.get() != epoch || callback.isNativePublisher(pkg)) return@execute
+                    publishStatus(
+                        currentStatus.copy(
+                            resolutionState = if (existingDoc != null) EngineResolutionState.MATCHED else EngineResolutionState.TRANSIENT_FAILURE,
+                            title = rec.title,
+                            artist = rec.artist,
+                            updatedAtMs = wallClockMs(),
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private fun scheduleEnvelopeCalibration(epoch: Long, pkg: String, doc: LyricDoc) {
+        executor.execute {
+            if (epochSeq.get() != epoch || callback.isNativePublisher(pkg) || !callback.isPlaying(pkg)) return@execute
+            val uid = callback.uidForPackage(pkg)
+            val source = audioSourceFactory(uid) ?: return@execute
+            val shortController = ProgressiveCaptureController(
+                windowMilestonesMs = longArrayOf(5_000L),
+            )
+            shortController.capture(
+                epoch = epoch,
+                source = source,
+                playbackPositionProvider = { callback.currentPlaybackPositionMs(pkg) },
+            ) { window ->
+                if (epochSeq.get() != epoch || callback.isNativePublisher(pkg)) return@capture true
+                val est = EnvelopeOffsetEstimator.estimate(
+                    pcmMono = window.pcmMono,
+                    sampleRate = window.sampleRate,
+                    windowStartMs = window.windowStartPlaybackPosMs,
+                    doc = doc,
+                )
+                if (est.accepted && epochSeq.get() == epoch && !callback.isNativePublisher(pkg)) {
+                    val smoothed = offsetSmoother.update(est.offsetMs, highConfidence = false)
+                    if (smoothed != null) {
+                        callback.onEngineOffsetCalibrated(pkg, smoothed)
+                        publishStatus(currentStatus.copy(offsetMs = smoothed, updatedAtMs = wallClockMs()))
+                    }
+                }
+                true
+            }
+        }
+    }
+
+    private fun publishStatus(snapshot: EngineStatusSnapshot) {
+        currentStatus = snapshot
+        callback.onStatusUpdated(snapshot)
+    }
+}

@@ -1,3 +1,128 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">SuperLyricX</string>
+    <string name="app_details">Universal System Lyrics Engine</string>
+
+    <string name="home">Home</string>
+    <string name="api">API</string>
+    <string name="about">About</string>
+
+    <string name="warn">Warning</string>
+    <string name="service_unavailable">SuperLyricX system service is unavailable. Enable the module in LSPosed (System Framework) and reboot.</string>
+    <string name="no_activity">No app is available to open this link</string>
+
+    <!-- Log Level -->
+    <string name="log_level">Log level</string>
+    <string name="log_I">Info</string>
+    <string name="log_W">Warn</string>
+    <string name="log_E">Error</string>
+    <string name="log_D">Debug</string>
+
+    <!-- Home Engine Status -->
+    <string name="engine_status_section">Universal Engine Status</string>
+    <string name="engine_active_package">Active Session</string>
+    <string name="engine_none_active">Idle (No active media)</string>
+    <string name="engine_resolution_state">Resolution State</string>
+    <string name="engine_pollution_status">Bluetooth Lyric Pollution</string>
+    <string name="engine_pollution_detected">Detected (Mitigating)</string>
+    <string name="engine_pollution_clean">Clean</string>
+    <string name="engine_lyric_source">Lyric Source</string>
+    <string name="engine_offset_ms">Timeline Offset</string>
+    <string name="engine_current_track">Active Track</string>
+
+    <!-- Engine Settings -->
+    <string name="settings_capture_section">Audio Capture &amp; Recognition</string>
+    <string name="setting_privileged_capture">On-Demand Privileged Capture (Tier 1)</string>
+    <string name="setting_privileged_capture_summary">Short-window in-memory capture (3s–8s) only when metadata is polluted, missing, or needs offset calibration</string>
+    <string name="setting_hook_capture_bypass">Generic Capture Policy Hook (Tier 2)</string>
+    <string name="setting_hook_capture_bypass_summary">Zero app-specific hook overriding ALLOW_CAPTURE_BY_NONE for scoped players</string>
+    <string name="setting_recognition_engine">Audio Recognition Engine</string>
+    <string name="recognition_mode_dual">Dual (NetEase AFP + Shazam)</string>
+    <string name="recognition_mode_shazam">Shazam Signature</string>
+    <string name="recognition_mode_afp">NetEase AFP</string>
+    <string name="recognition_mode_off">Off (Metadata Only)</string>
+    <string name="setting_audd_key">AudD API Key (Optional)</string>
+    <string name="setting_audd_key_set">Configured</string>
+    <string name="setting_audd_key_unset">Not configured</string>
+    <string name="setting_audd_key_hint">Enter optional AudD REST API token</string>
+    <string name="setting_offset_calibration">Timeline Offset Calibration</string>
+    <string name="setting_offset_calibration_summary">Apply millisecond match offset &amp; vocal-band envelope fallback alignment</string>
+
+    <!-- General Settings -->
+    <string name="settings_general_section">Maintenance &amp; App</string>
+    <string name="clear_cache">Clear Lyric &amp; Recognition Cache</string>
+    <string name="clear_cache_summary">Remove cached online lyrics and audio fingerprint match records</string>
+    <string name="cleared">Cleared</string>
+    <string name="clear_failed">Clear failed</string>
+    <string name="hide_icon">Hide Launcher Icon</string>
+    <string name="show_icon">Show Launcher Icon</string>
+    <string name="icon_toggle_failed">Could not change launcher icon</string>
+
+    <!-- API Status -->
+    <string name="api_status_available">Available</string>
+    <string name="api_status_available_version">Available (API v%1$d)</string>
+    <string name="api_status_unavailable">Unavailable</string>
+
+    <!-- API Screen -->
+    <string name="api_debug">API Debug</string>
+    <string name="api_debug_and_test">API Debug &amp; Test (3.x / 4.0)</string>
+    <string name="api_debug_pause_listen">Pause Reception</string>
+    <string name="api_debug_pause_listen_summary_paused">Packet reception paused, keeping current view</string>
+    <string name="api_debug_pause_listen_summary_running">Listening for real-time lyrics stream</string>
+    <string name="api_debug_injected_full_toast">Full mock lyrics injected</string>
+    <string name="api_debug_injected_stop_toast">Stop event injected</string>
+    <string name="api_debug_pull_success">Successfully pulled latest lyric packet</string>
+    <string name="api_debug_pull_no_data">No active lyric data available</string>
+    <string name="api_debug_reset_toast">Stats &amp; dashboard reset</string>
+    <string name="api_debug_short_inject">Inject full</string>
+    <string name="api_debug_short_next_line">Next line</string>
+    <string name="api_debug_short_next_word">Next word</string>
+    <string name="api_debug_short_stop">Stop</string>
+    <string name="api_debug_short_pull">Pull</string>
+    <string name="api_debug_short_reset">Reset</string>
+    <string name="api_not_playing">Not playing</string>
+    <string name="unknown_artist">Unknown Artist</string>
+    <string name="unknown_album">Unknown Album</string>
+    <string name="unknown_title">Unknown Title</string>
+    <string name="api_back_to_current_line">Back to Playing Line</string>
+    <string name="api_empty_lyrics_title">No Lyrics Playing</string>
+    <string name="api_empty_lyrics_subtitle">Play music in any player\nor tap the Debug panel in the top-right to inject mock data</string>
+    <string name="api_panel_title">API Real-time Dashboard</string>
+    <string name="api_status_paused">Paused</string>
+    <string name="api_status_stop">Stopped</string>
+    <string name="api_status_streaming">Streaming</string>
+    <string name="api_status_standby">Standby</string>
+    <string name="api_source_format">Source: %s</string>
+    <string name="api_source_none">No active source</string>
+    <string name="api_packet_seq_short">Packet #%1$d</string>
+    <string name="api_full_count_short">Full %1$d</string>
+    <string name="api_state_count_short">State %1$d</string>
+    <string name="api_monitor_title">Runtime Monitor &amp; Stats</string>
+    <string name="api_system_service_status">System Service Status</string>
+    <string name="api_latest_event_type">Latest Event Type</string>
+    <string name="api_none">None</string>
+    <string name="api_update_timestamp">Update Timestamp</string>
+    <string name="api_current_metadata">Current Media Metadata</string>
+    <string name="api_current_line_detail">Current Line Detail [%s]</string>
+    <string name="api_no_main_lyric">(No Main Lyric)</string>
+    <string name="api_waiting_first_line">Waiting for the first line</string>
+    <plurals name="api_words_breakdown">
+        <item quantity="one">Word Breakdown (%1$d word):</item>
+        <item quantity="other">Word Breakdown (%1$d words):</item>
+    </plurals>
+    <string name="api_all_lyrics_context">Full Lyrics Context</string>
+    <plurals name="api_total_lines">
+        <item quantity="one">%1$d line in total</item>
+        <item quantity="other">%1$d lines in total</item>
+    </plurals>
+
+    <!-- About -->
+    <string name="about_architecture">Architecture</string>
+    <string name="about_architecture_summary">Zero per-app reverse engineering: MediaSession + Notification + dHash + On-demand DSP Audio Fingerprinting + SuperLyricApi 3.x / 4.0 Dual Protocol</string>
+    <string name="developer">Developer</string>
+    <string name="discussion">Discussion</string>
+    <string name="telegram_group">Telegram Group</string>
+    <string name="telegram_channel">Telegram Channel</string>
+    <string name="others">Others</string>
+    <string name="project_url">Project Page</string>
 </resources>

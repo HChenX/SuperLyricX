@@ -1,0 +1,41 @@
+package com.hchen.superlyricx.network.match
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class LyricScorerTest {
+
+    @Test
+    fun `exact title artist duration scores 100`() {
+        val score = LyricScorer.scoreCandidate("晴天", "周杰伦", 269_000L, "晴天", "周杰伦", 269_200L)
+        assertEquals(100.0, score, 0.01)
+    }
+
+    @Test
+    fun `rejects version variant mismatches like Live, Remix, Cover, DJ`() {
+        assertEquals(0.0, LyricScorer.scoreCandidate("晴天", "周杰伦", 269_000L, "晴天 (Live)", "周杰伦", 269_000L))
+        assertEquals(0.0, LyricScorer.scoreCandidate("Blinding Lights", "The Weeknd", 200_000L, "Blinding Lights - Remix", "The Weeknd", 200_000L))
+        assertEquals(0.0, LyricScorer.scoreCandidate("晴天", "周杰伦", 269_000L, "晴天 (DJ版)", "周杰伦", 269_000L))
+        assertEquals(0.0, LyricScorer.scoreCandidate("Hello", "Adele", 295_000L, "Hello (Cover)", "Adele", 295_000L))
+    }
+
+    @Test
+    fun `rejects title-only thin targets below acceptance threshold`() {
+        val score = LyricScorer.scoreCandidate("Hello", "", 0L, "Hello", "Adele", 295_000L)
+        assertTrue(score < LyricScorer.MIN_ACCEPT_SCORE, "Thin target score $score should stay below threshold")
+    }
+
+    @Test
+    fun `accepts cross-script artist alias with exact title and duration`() {
+        val score = LyricScorer.scoreCandidate("晴天", "Jay Chou", 269_000L, "晴天", "周杰伦", 269_500L)
+        assertTrue(score > LyricScorer.MIN_ACCEPT_SCORE, "Expected cross-script alias acceptance, got $score")
+        assertTrue(score <= 82.0)
+    }
+
+    @Test
+    fun `penalizes large duration mismatch`() {
+        val score = LyricScorer.scoreCandidate("Song", "Artist", 200_000L, "Song", "Artist", 260_000L)
+        assertEquals(80.0, score, 0.1)
+    }
+}

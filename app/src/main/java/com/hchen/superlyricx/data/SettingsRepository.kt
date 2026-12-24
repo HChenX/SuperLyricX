@@ -1,0 +1,127 @@
+package com.hchen.superlyricx.data
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.os.IBinder
+import android.os.Parcel
+import androidx.core.content.edit
+import com.hchen.hooktool.util.prefs.PrefsTool
+import com.hchen.superlyricx.network.cache.LyricCacheStore
+import com.hchen.superlyricx.network.recognition.RecognitionEngineMode
+import com.hchen.superlyricx.service.config.EngineSettings
+import com.hchen.superlyricx.service.config.EngineStatusSnapshot
+import com.hchen.superlyricx.service.config.SlxPrefs
+import com.hchen.superlyricx.ui.Application
+
+/**
+ * Module-side IPC client for `super_lyric.x.status` (live engine state + cache clear + config reload).
+ */
+object EngineStatusClient {
+
+    @SuppressLint("PrivateApi")
+    private fun getStatusBinder(): IBinder? = try {
+        val sm = Class.forName("android.os.ServiceManager")
+        val getService = sm.getMethod("getService", String::class.java)
+        getService.invoke(null, SlxPrefs.STATUS_SERVICE_NAME) as? IBinder
+    } catch (_: Throwable) {
+        null
+    }
+
+    fun fetchStatus(): EngineStatusSnapshot? {
+        val binder = getStatusBinder() ?: return null
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        return try {
+            if (!binder.transact(SlxPrefs.TX_GET_STATUS_JSON, data, reply, 0)) return null
+            reply.readException()
+            EngineStatusSnapshot.fromJson(reply.readString())
+        } catch (_: Throwable) {
+            null
+        } finally {
+            data.recycle()
+            reply.recycle()
+        }
+    }
+
+    fun clearRemoteAndLocalCaches(context: Context): Boolean {
+        var remoteOk = true
+        val binder = getStatusBinder()
+        if (binder != null) {
+            val data = Parcel.obtain()
+            val reply = Parcel.obtain()
+            try {
+                if (binder.transact(SlxPrefs.TX_CLEAR_CACHE, data, reply, 0)) {
+                    reply.readException()
+                    remoteOk = reply.readInt() == 1
+                }
+            } catch (_: Throwable) {
+                remoteOk = false
+            } finally {
+                data.recycle()
+                reply.recycle()
+            }
+        }
+        val localOk = LyricCacheStore(context.cacheDir).clearAll()
+        return remoteOk && localOk
+    }
+
+    fun notifyConfigReload() {
+        val binder = getStatusBinder() ?: return
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        try {
+            if (binder.transact(SlxPrefs.TX_RELOAD_CONFIG, data, reply, 0)) {
+                reply.readException()
+            }
+        } catch (_: Throwable) {
+        } finally {
+            data.recycle()
+            reply.recycle()
+        }
+    }
+}
+
+object SettingsRepository {
+    fun loadSettings(context: Context): EngineSettings {
+        val prefs = Application.getRemotePreferences() ?: PrefsTool.prefs(context, SlxPrefs.PREFS_NAME)
+        val mode = runCatching {
+            RecognitionEngineMode.valueOf(
+                prefs.getString(SlxPrefs.KEY_RECOGNITION_MODE, RecognitionEngineMode.DUAL.name)
+                    ?: RecognitionEngineMode.DUAL.name
+            )
+        }.getOrDefault(RecognitionEngineMode.DUAL)
+        return EngineSettings(
+            privilegedCaptureEnabled = prefs.getBoolean(SlxPrefs.KEY_PRIVILEGED_CAPTURE, true),
+            hookCaptureBypassEnabled = prefs.getBoolean(SlxPrefs.KEY_HOOK_CAPTURE_BYPASS, true),
+            recognitionMode = mode,
+            auddApiKey = prefs.getString(SlxPrefs.KEY_AUDD_API_KEY, "").orEmpty(),
+            offsetCalibrationEnabled = prefs.getBoolean(SlxPrefs.KEY_OFFSET_CALIBRATION, true),
+        )
+    }
+
+    fun loadLogLevel(context: Context): Int {
+        val prefs = Application.getRemotePreferences() ?: PrefsTool.prefs(context, SlxPrefs.PREFS_NAME)
+        return prefs.getInt(SlxPrefs.KEY_LOG_LEVEL, 0)
+    }
+
+    fun saveSettings(context: Context, settings: EngineSettings) {
+        fun writeTo(prefs: android.content.SharedPreferences?) {
+            prefs?.edit {
+                putBoolean(SlxPrefs.KEY_PRIVILEGED_CAPTURE, settings.privilegedCaptureEnabled)
+                putBoolean(SlxPrefs.KEY_HOOK_CAPTURE_BYPASS, settings.hookCaptureBypassEnabled)
+                putString(SlxPrefs.KEY_RECOGNITION_MODE, settings.recognitionMode.name)
+                putString(SlxPrefs.KEY_AUDD_API_KEY, settings.auddApiKey)
+                putBoolean(SlxPrefs.KEY_OFFSET_CALIBRATION, settings.offsetCalibrationEnabled)
+            }
+        }
+        writeTo(PrefsTool.prefs(context, SlxPrefs.PREFS_NAME))
+        writeTo(Application.getRemotePreferences())
+        EngineStatusClient.notifyConfigReload()
+    }
+
+    fun saveLogLevel(context: Context, levelIndex: Int) {
+        PrefsTool.prefs(context, SlxPrefs.PREFS_NAME).edit { putInt(SlxPrefs.KEY_LOG_LEVEL, levelIndex) }
+        Application.getRemotePreferences()?.edit { putInt(SlxPrefs.KEY_LOG_LEVEL, levelIndex) }
+        EngineStatusClient.notifyConfigReload()
+    }
+}

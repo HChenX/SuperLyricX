@@ -1,0 +1,283 @@
+package com.hchen.superlyricx.ui.screen
+
+import android.os.SystemClock
+import android.util.Log
+import com.hchen.superlyricapi.LyricListener
+import com.hchen.superlyricapi.LyricView
+import com.hchen.superlyricapi.Receiver
+import com.hchen.superlyricapi.SuperLyric
+import com.hchen.superlyricapi.model.Line
+import com.hchen.superlyricapi.model.Lyric
+import com.hchen.superlyricapi.model.PlaybackState
+import com.hchen.superlyricapi.model.Stop
+import com.hchen.superlyricapi.model.StopReason
+import com.hchen.superlyricapi.model.Word
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
+import java.util.concurrent.atomic.AtomicInteger
+
+internal object ApiReceiverManager {
+    val receiverFlow = MutableStateFlow(ApiReceiverState())
+    val pausedFlow = MutableStateFlow(false)
+
+    private const val TAG = "ApiReceiverManager"
+    private const val SOURCE_SERVICE = "super_lyric.v4"
+    private const val SOURCE_LEGACY = "super_lyric"
+    private const val SOURCE_MOCK = "MockDebugPublisher"
+
+    private const val EVENT_FULL = "FULL"
+    private const val EVENT_STATE = "STATE"
+    private const val EVENT_STOP = "STOP"
+    private const val EVENT_PULL = "PULL_LATEST"
+
+    private val TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm:ss.SSS")
+    private val totalPackets = AtomicInteger(0)
+    private val fullPackets = AtomicInteger(0)
+    private val statePackets = AtomicInteger(0)
+    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val publishLock = Any()
+
+    @Volatile
+    private var sourceLabel = SOURCE_SERVICE
+
+    private val listener = object : LyricListener {
+        override fun onLyric(view: LyricView) {
+            if (pausedFlow.value) return
+            handleIncomingLyric(view)
+        }
+
+        override fun onStop(stop: Stop) {
+            if (pausedFlow.value) return
+            handleIncomingStop(stop)
+        }
+    }
+
+    fun ensureRegistered() {
+        var registeredNow = false
+        try {
+            if (!SuperLyric.isAvailable()) return
+            val result = SuperLyric.receiver().register(listener)
+            registeredNow = result == Receiver.RegisterResult.OK
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed to register receiver", t)
+        }
+        if (registeredNow) {
+            sourceLabel = if (SuperLyric.serverApiVersion() > 0) SOURCE_SERVICE else SOURCE_LEGACY
+        }
+        pullLatest()
+    }
+
+    fun unregister() {
+        try {
+            SuperLyric.receiver().unregisterAll()
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed to unregister receiver", t)
+        }
+    }
+
+    private fun handleIncomingLyric(view: LyricView) {
+        val time = LocalTime.now().format(TIME_FORMAT)
+        synchronized(publishLock) {
+            val previous = receiverFlow.value.lyric
+            val isFull = previous == null || view.lyric !== previous
+            val seq = totalPackets.incrementAndGet()
+            if (isFull) fullPackets.incrementAndGet() else statePackets.incrementAndGet()
+            receiverFlow.value = ApiReceiverState(
+                lyric = view.lyric,
+                index = view.index,
+                position = view.position,
+                speed = view.speed,
+                playbackState = view.state,
+                source = view.publisher ?: sourceLabel,
+                eventType = if (isFull) EVENT_FULL else EVENT_STATE,
+                receiveTime = time,
+                packetSeq = seq,
+                fullCount = fullPackets.get(),
+                stateCount = statePackets.get(),
+            )
+        }
+    }
+
+    private fun handleIncomingStop(stop: Stop) {
+        val time = LocalTime.now().format(TIME_FORMAT)
+        synchronized(publishLock) {
+            val current = receiverFlow.value
+            val seq = totalPackets.incrementAndGet()
+            receiverFlow.value = ApiReceiverState(
+                speed = 0f,
+                source = stop.publisher ?: current.source ?: sourceLabel,
+                eventType = EVENT_STOP,
+                receiveTime = time,
+                packetSeq = seq,
+                fullCount = fullPackets.get(),
+                stateCount = statePackets.get(),
+                playbackState = when (stop.reason) {
+                    StopReason.CLEARED -> null
+                    StopReason.ERROR -> PlaybackState.ERROR
+                    else -> PlaybackState.STOPPED
+                },
+                positionTimestamp = SystemClock.elapsedRealtime(),
+            )
+        }
+    }
+
+    fun pullLatest(onComplete: ((Boolean) -> Unit)? = null) {
+        scope.launch {
+            try {
+                val view = SuperLyric.receiver().latest()
+                if (view != null) {
+                    val time = LocalTime.now().format(TIME_FORMAT)
+                    synchronized(publishLock) {
+                        val seq = totalPackets.incrementAndGet()
+                        fullPackets.incrementAndGet()
+                        receiverFlow.value = ApiReceiverState(
+                            lyric = view.lyric,
+                            index = view.index,
+                            position = view.position,
+                            speed = view.speed,
+                            playbackState = view.state,
+                            source = view.publisher ?: sourceLabel,
+                            eventType = EVENT_PULL,
+                            receiveTime = time,
+                            packetSeq = seq,
+                            fullCount = fullPackets.get(),
+                            stateCount = statePackets.get(),
+                        )
+                    }
+                    withContext(Dispatchers.Main) { onComplete?.invoke(true) }
+                } else {
+                    val stop = SuperLyric.receiver().lastStop()
+                    if (stop != null) {
+                        handleIncomingStop(stop)
+                        withContext(Dispatchers.Main) { onComplete?.invoke(true) }
+                    } else {
+                        withContext(Dispatchers.Main) { onComplete?.invoke(false) }
+                    }
+                }
+            } catch (e: Throwable) {
+                Log.w(TAG, "Failed to pull latest lyric", e)
+                withContext(Dispatchers.Main) { onComplete?.invoke(false) }
+            }
+        }
+    }
+
+    fun injectMockLyric() {
+        val lines = listOf(
+            Line(
+                "看蔚蓝的天空", 0, 2600,
+                listOf(
+                    Word("看", 0, 400),
+                    Word("蔚", 400, 800),
+                    Word("蓝", 800, 1200),
+                    Word("的", 1200, 1500),
+                    Word("天", 1500, 2000),
+                    Word("空", 2000, 2600),
+                ),
+                "Look at the azure sky",
+                "kan wei lan de tian kong",
+            ),
+            Line("白云在轻轻飘动", 2700, 5600, null, "White clouds drift softly by", null),
+            Line("耳边回响着熟悉的旋律", 5700, 9000),
+            Line("那是我们写下的歌", 9100, 13000),
+        )
+        val lyric = Lyric("mock_slx_001", "晴天之歌", "SuperLyricX", "Demo Album", 13_000L, lines)
+        publishMock(lyric, 0, 600L, PlaybackState.PLAYING, EVENT_FULL)
+    }
+
+    fun advanceMockProgress() {
+        val current = receiverFlow.value
+        val lyric = current.lyric ?: run { injectMockLyric(); return }
+        val lines = lyric.lines
+        if (lines.isEmpty()) { injectMockLyric(); return }
+        val nextIdx = (current.index + 1).mod(lines.size)
+        publishMock(lyric, nextIdx, lines[nextIdx].start + 100, PlaybackState.PLAYING, EVENT_STATE)
+    }
+
+    fun advanceMockWordProgress(stepMs: Long = 400) {
+        val current = receiverFlow.value
+        val lyric = current.lyric ?: run { injectMockLyric(); return }
+        val lines = lyric.lines
+        if (lines.isEmpty()) { injectMockLyric(); return }
+        val safeIdx = if (current.index in lines.indices) current.index else 0
+        val line = lines[safeIdx]
+        val position = if (current.position >= 0) current.position else line.start
+        val (nextPos, nextIdx) = if (position + stepMs >= line.end && safeIdx + 1 < lines.size) {
+            lines[safeIdx + 1].start + 100 to safeIdx + 1
+        } else {
+            position + stepMs to safeIdx
+        }
+        publishMock(lyric, nextIdx, nextPos, PlaybackState.PLAYING, EVENT_STATE)
+    }
+
+    fun injectMockStop() {
+        val time = LocalTime.now().format(TIME_FORMAT)
+        synchronized(publishLock) {
+            val current = receiverFlow.value
+            val seq = totalPackets.incrementAndGet()
+            receiverFlow.value = current.copy(
+                eventType = EVENT_STOP,
+                receiveTime = time,
+                packetSeq = seq,
+                playbackState = PlaybackState.STOPPED,
+                positionTimestamp = SystemClock.elapsedRealtime(),
+            )
+        }
+    }
+
+    fun reset() {
+        synchronized(publishLock) {
+            totalPackets.set(0)
+            fullPackets.set(0)
+            statePackets.set(0)
+            receiverFlow.value = ApiReceiverState()
+        }
+    }
+
+    private fun publishMock(
+        lyric: Lyric,
+        index: Int,
+        position: Long,
+        playbackState: PlaybackState?,
+        eventType: String,
+    ) {
+        val time = LocalTime.now().format(TIME_FORMAT)
+        synchronized(publishLock) {
+            val seq = totalPackets.incrementAndGet()
+            if (eventType == EVENT_FULL) fullPackets.incrementAndGet() else statePackets.incrementAndGet()
+            receiverFlow.value = ApiReceiverState(
+                lyric = lyric,
+                index = index,
+                position = position,
+                speed = 1f,
+                playbackState = playbackState,
+                source = SOURCE_MOCK,
+                eventType = eventType,
+                receiveTime = time,
+                packetSeq = seq,
+                fullCount = fullPackets.get(),
+                stateCount = statePackets.get(),
+            )
+        }
+    }
+}
+
+internal data class ApiReceiverState(
+    val lyric: Lyric? = null,
+    val index: Int = -1,
+    val position: Long = 0L,
+    val speed: Float = 1f,
+    val playbackState: PlaybackState? = null,
+    val source: String? = null,
+    val eventType: String? = null,
+    val receiveTime: String? = null,
+    val packetSeq: Int = 0,
+    val fullCount: Int = 0,
+    val stateCount: Int = 0,
+    val positionTimestamp: Long = SystemClock.elapsedRealtime(),
+)

@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">SuperLyricX</string>
+    <string name="app_details">通用系统级歌词引擎</string>
+
+    <string name="home">主页</string>
+    <string name="api">API</string>
+    <string name="about">关于</string>
+
+    <string name="warn">警告</string>
+    <string name="service_unavailable">SuperLyricX 系统服务不可用。请在 LSPosed 中启用模块（勾选系统框架）并重启设备。</string>
+    <string name="no_activity">没有可用于打开此链接的应用</string>
+
+    <!-- Log Level -->
+    <string name="log_level">日志等级</string>
+    <string name="log_I">Info</string>
+    <string name="log_W">Warn</string>
+    <string name="log_E">Error</string>
+    <string name="log_D">Debug</string>
+
+    <!-- Home Engine Status -->
+    <string name="engine_status_section">通用引擎状态</string>
+    <string name="engine_active_package">活动媒体会话</string>
+    <string name="engine_none_active">待机（无活跃播放）</string>
+    <string name="engine_resolution_state">解析状态</string>
+    <string name="engine_pollution_status">蓝牙歌词污染检测</string>
+    <string name="engine_pollution_detected">已检测到污染（已介入）</string>
+    <string name="engine_pollution_clean">正常</string>
+    <string name="engine_lyric_source">当前歌词来源</string>
+    <string name="engine_offset_ms">时间偏移校准</string>
+    <string name="engine_current_track">当前曲目</string>
+
+    <!-- Engine Settings -->
+    <string name="settings_capture_section">短时音频捕获与听歌识曲</string>
+    <string name="setting_privileged_capture">按需特权捕获（Tier 1）</string>
+    <string name="setting_privileged_capture_summary">仅在元数据污染、未命中或需偏移校准时启动 3s–8s 纯内存采样</string>
+    <string name="setting_hook_capture_bypass">通用 Java Hook 突破禁录（Tier 2）</string>
+    <string name="setting_hook_capture_bypass_summary">无 App 专属逻辑，统一改写 ALLOW_CAPTURE_BY_NONE 为允许捕获</string>
+    <string name="setting_recognition_engine">听歌识曲引擎</string>
+    <string name="recognition_mode_dual">双路（网易云 AFP + Shazam）</string>
+    <string name="recognition_mode_shazam">Shazam 签名</string>
+    <string name="recognition_mode_afp">网易云 AFP</string>
+    <string name="recognition_mode_off">关闭（仅元数据模式）</string>
+    <string name="setting_audd_key">AudD API Key（可选兜底）</string>
+    <string name="setting_audd_key_set">已配置</string>
+    <string name="setting_audd_key_unset">未配置</string>
+    <string name="setting_audd_key_hint">输入可选的 AudD 官方 REST API Token</string>
+    <string name="setting_offset_calibration">时间偏移校准</string>
+    <string name="setting_offset_calibration_summary">应用识曲毫秒级偏移与人声频段包络互相关兜底校准</string>
+
+    <!-- General Settings -->
+    <string name="settings_general_section">维护与应用</string>
+    <string name="clear_cache">清理歌词与识曲缓存</string>
+    <string name="clear_cache_summary">删除已缓存的在线歌词和音频指纹识别结果</string>
+    <string name="cleared">已清除</string>
+    <string name="clear_failed">清除失败</string>
+    <string name="hide_icon">隐藏桌面图标</string>
+    <string name="show_icon">显示桌面图标</string>
+    <string name="icon_toggle_failed">修改图标失败</string>
+
+    <!-- API Status -->
+    <string name="api_status_available">可用</string>
+    <string name="api_status_available_version">可用 (API v%1$d)</string>
+    <string name="api_status_unavailable">不可用</string>
+
+    <!-- API Screen -->
+    <string name="api_debug">API 调试</string>
+    <string name="api_debug_and_test">API 调试与测试（兼容 3.x / 4.0）</string>
+    <string name="api_debug_pause_listen">暂停接收监听</string>
+    <string name="api_debug_pause_listen_summary_paused">已暂停新包接收，保持当前画面</string>
+    <string name="api_debug_pause_listen_summary_running">正常监听实时歌词推送中</string>
+    <string name="api_debug_injected_full_toast">已注入全量模拟歌词</string>
+    <string name="api_debug_injected_stop_toast">已发送停止事件</string>
+    <string name="api_debug_pull_success">已成功拉取最新歌词包</string>
+    <string name="api_debug_pull_no_data">当前无活跃歌词数据</string>
+    <string name="api_debug_reset_toast">计数与看板已重置</string>
+    <string name="api_debug_short_inject">注入全量</string>
+    <string name="api_debug_short_next_line">下一句</string>
+    <string name="api_debug_short_next_word">下一字</string>
+    <string name="api_debug_short_stop">停止</string>
+    <string name="api_debug_short_pull">拉取</string>
+    <string name="api_debug_short_reset">重置</string>
+    <string name="api_not_playing">暂未开始播放</string>
+    <string name="unknown_artist">未知歌手</string>
+    <string name="unknown_album">未知专辑</string>
+    <string name="unknown_title">未知歌曲</string>
+    <string name="api_back_to_current_line">回到播放行</string>
+    <string name="api_empty_lyrics_title">暂无播放中的歌词</string>
+    <string name="api_empty_lyrics_subtitle">在任意音乐播放器中播放歌曲\n或点击右上角「调试」面板注入模拟数据</string>
+    <string name="api_panel_title">API 实时数据面板</string>
+    <string name="api_status_paused">已暂停</string>
+    <string name="api_status_stop">播放停止</string>
+    <string name="api_status_streaming">实时推送中</string>
+    <string name="api_status_standby">待命中</string>
+    <string name="api_source_format">来源：%s</string>
+    <string name="api_source_none">无活跃源</string>
+    <string name="api_packet_seq_short">包序号 #%1$d</string>
+    <string name="api_full_count_short">全量 %1$d</string>
+    <string name="api_state_count_short">状态 %1$d</string>
+    <string name="api_monitor_title">运行监控与统计</string>
+    <string name="api_system_service_status">系统服务状态</string>
+    <string name="api_latest_event_type">最近事件类型</string>
+    <string name="api_none">无</string>
+    <string name="api_update_timestamp">更新时间戳</string>
+    <string name="api_current_metadata">当前媒体元数据</string>
+    <string name="api_current_line_detail">当前歌词句明细 [%s]</string>
+    <string name="api_no_main_lyric">(无主歌词)</string>
+    <string name="api_waiting_first_line">等待首句</string>
+    <plurals name="api_words_breakdown">
+        <item quantity="other">逐字拆解（%1$d 词）：</item>
+    </plurals>
+    <string name="api_all_lyrics_context">全量歌词上下文</string>
+    <plurals name="api_total_lines">
+        <item quantity="other">共 %1$d 行</item>
+    </plurals>
+
+    <!-- About -->
+    <string name="about_architecture">架构简介</string>
+    <string name="about_architecture_summary">零逐 App 逆向适配：系统 MediaSession + 通知栏 + 封面 dHash + 按需纯 DSP 音频指纹识曲 + SuperLyricApi 3.x / 4.0 双协议兼容</string>
+    <string name="developer">开发者</string>
+    <string name="discussion">交流反馈</string>
+    <string name="telegram_group">Telegram 群组</string>
+    <string name="telegram_channel">Telegram 频道</string>
+    <string name="others">其他</string>
+    <string name="project_url">项目地址</string>
+</resources>

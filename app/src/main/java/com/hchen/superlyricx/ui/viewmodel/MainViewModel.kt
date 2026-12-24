@@ -1,0 +1,107 @@
+package com.hchen.superlyricx.ui.viewmodel
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.hchen.superlyricx.data.EngineStatusClient
+import com.hchen.superlyricx.data.SettingsRepository
+import com.hchen.superlyricx.network.recognition.RecognitionEngineMode
+import com.hchen.superlyricx.service.config.EngineSettings
+import com.hchen.superlyricx.service.config.EngineStatusSnapshot
+import com.hchen.superlyricx.ui.Application
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.function.Consumer
+
+class MainViewModel(
+    private val appContext: Context,
+) : ViewModel() {
+
+    private val _settings = MutableStateFlow(SettingsRepository.loadSettings(appContext))
+    val settings: StateFlow<EngineSettings> = _settings.asStateFlow()
+
+    private val _logLevel = MutableStateFlow(SettingsRepository.loadLogLevel(appContext))
+    val logLevel: StateFlow<Int> = _logLevel.asStateFlow()
+
+    private val _engineStatus = MutableStateFlow(EngineStatusSnapshot())
+    val engineStatus: StateFlow<EngineStatusSnapshot> = _engineStatus.asStateFlow()
+
+    private val prefsListener = Consumer<SharedPreferences> {
+        _settings.value = SettingsRepository.loadSettings(appContext)
+        _logLevel.value = SettingsRepository.loadLogLevel(appContext)
+    }
+
+    init {
+        Application.addPrefsReadyListener(prefsListener)
+        refreshStatus()
+    }
+
+    override fun onCleared() {
+        Application.removePrefsReadyListener(prefsListener)
+    }
+
+    fun refreshStatus() {
+        viewModelScope.launch {
+            val status = withContext(Dispatchers.IO) { EngineStatusClient.fetchStatus() }
+            if (status != null) {
+                _engineStatus.value = status
+            }
+        }
+    }
+
+    fun setPrivilegedCapture(enabled: Boolean) {
+        updateSettings(_settings.value.copy(privilegedCaptureEnabled = enabled))
+    }
+
+    fun setHookCaptureBypass(enabled: Boolean) {
+        updateSettings(_settings.value.copy(hookCaptureBypassEnabled = enabled))
+    }
+
+    fun setRecognitionMode(mode: RecognitionEngineMode) {
+        updateSettings(_settings.value.copy(recognitionMode = mode))
+    }
+
+    fun setAuddApiKey(key: String) {
+        updateSettings(_settings.value.copy(auddApiKey = key.trim()))
+    }
+
+    fun setOffsetCalibration(enabled: Boolean) {
+        updateSettings(_settings.value.copy(offsetCalibrationEnabled = enabled))
+    }
+
+    fun setLogLevel(levelIndex: Int) {
+        _logLevel.value = levelIndex
+        viewModelScope.launch(Dispatchers.IO) {
+            SettingsRepository.saveLogLevel(appContext, levelIndex)
+        }
+    }
+
+    fun clearCaches(onResult: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                EngineStatusClient.clearRemoteAndLocalCaches(appContext)
+            }
+            onResult(ok)
+        }
+    }
+
+    private fun updateSettings(updated: EngineSettings) {
+        _settings.value = updated
+        viewModelScope.launch(Dispatchers.IO) {
+            SettingsRepository.saveSettings(appContext, updated)
+        }
+    }
+}
+
+class MainViewModelFactory(
+    private val appContext: Context,
+) : ViewModelProvider.Factory {
+    @Suppress("UNCHECKED_CAST")
+    override fun <T : ViewModel> create(modelClass: Class<T>): T = MainViewModel(appContext) as T
+}
