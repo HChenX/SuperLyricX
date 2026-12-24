@@ -30,10 +30,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -71,7 +69,6 @@ fun ApiLayout(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
     val pagerState = LocalPagerState.current
@@ -108,7 +105,6 @@ fun ApiLayout(
                     DropdownItem(
                         text = context.getString(R.string.api_debug_short_inject),
                         onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.Confirm)
                             ApiReceiverManager.injectMockLyric()
                             Toast.makeText(context, R.string.api_debug_injected_full_toast, Toast.LENGTH_SHORT).show()
                         },
@@ -116,21 +112,18 @@ fun ApiLayout(
                     DropdownItem(
                         text = context.getString(R.string.api_debug_short_next_line),
                         onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                             ApiReceiverManager.advanceMockProgress()
                         },
                     ),
                     DropdownItem(
                         text = context.getString(R.string.api_debug_short_next_word),
                         onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                             ApiReceiverManager.advanceMockWordProgress(400)
                         },
                     ),
                     DropdownItem(
                         text = context.getString(R.string.api_debug_short_stop),
                         onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.Reject)
                             ApiReceiverManager.injectMockStop()
                             Toast.makeText(context, R.string.api_debug_injected_stop_toast, Toast.LENGTH_SHORT).show()
                         },
@@ -138,7 +131,6 @@ fun ApiLayout(
                     DropdownItem(
                         text = context.getString(R.string.api_debug_short_pull),
                         onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                             ApiReceiverManager.pullLatest { ok ->
                                 Toast.makeText(
                                     context,
@@ -151,7 +143,6 @@ fun ApiLayout(
                     DropdownItem(
                         text = context.getString(R.string.api_debug_short_reset),
                         onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.Reject)
                             ApiReceiverManager.reset()
                             Toast.makeText(context, R.string.api_debug_reset_toast, Toast.LENGTH_SHORT).show()
                         },
@@ -166,7 +157,6 @@ fun ApiLayout(
                         ),
                         selected = paused,
                         onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                             ApiReceiverManager.pausedFlow.value = !paused
                         },
                     ),
@@ -219,7 +209,7 @@ fun ApiLayout(
                         OverlayIconDropdownMenu(
                             entries = debugEntries,
                             renderInRootScaffold = true,
-                            collapseOnSelection = true,
+                            collapseOnSelection = false,
                         ) {
                             Icon(
                                 imageVector = tuneIcon,

@@ -42,6 +42,7 @@ miuix-squircle-android = { module = "top.yukonga.miuix.kmp:miuix-squircle-androi
 miuix-icons-symbol-android = { module = "top.yukonga.miuix.kmp:miuix-icons-symbol-android", version.ref = "miuixAndroid" }
 miuix-preference-android = { module = "top.yukonga.miuix.kmp:miuix-preference-android", version.ref = "miuixAndroid" }
 miuix-blur-android = { module = "top.yukonga.miuix.kmp:miuix-blur-android", version.ref = "miuixAndroid" }
+miuix-glass-android = { module = "top.yukonga.miuix.kmp:miuix-glass-android", version.ref = "miuixAndroid" }
 
 api = { module = "io.github.libxposed:api", version.ref = "api" }
 service = { module = "io.github.libxposed:service", version.ref = "service" }

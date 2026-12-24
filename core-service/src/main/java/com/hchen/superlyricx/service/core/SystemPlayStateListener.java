@@ -29,7 +29,7 @@ public final class SystemPlayStateListener {
 
     @NonNull
     private final LyricRuntime mRuntime;
-    @NonNull
+    @Nullable
     private final MediaSessionManager mMediaSessionManager;
     @NonNull
     private final ConcurrentHashMap<MediaController, MediaControllerCallback> mCallbacks = new ConcurrentHashMap<>();
@@ -71,6 +71,10 @@ public final class SystemPlayStateListener {
     }
 
     public boolean register() {
+        if (mMediaSessionManager == null) {
+            SlxLog.e(TAG, "MediaSessionManager unavailable in system_server", null);
+            return false;
+        }
         long token = Binder.clearCallingIdentity();
         try {
             for (MediaController controller : mMediaSessionManager.getActiveSessions(null)) {
@@ -87,7 +91,7 @@ public final class SystemPlayStateListener {
     }
 
     public void syncCurrentStateForPackage(@NonNull String packageName) {
-        if (mRuntime.isSystemPlayStateListenerDisabled(packageName)) return;
+        if (mMediaSessionManager == null || mRuntime.isSystemPlayStateListenerDisabled(packageName)) return;
         long token = Binder.clearCallingIdentity();
         try {
             for (Map.Entry<MediaController, MediaControllerCallback> entry : mCallbacks.entrySet()) {

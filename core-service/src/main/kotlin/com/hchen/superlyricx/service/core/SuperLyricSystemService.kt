@@ -36,24 +36,34 @@ class SuperLyricSystemService {
                 after {
                     val ams = thisObject ?: return@after
                     val context = Reflect.getObjectFieldIfExists(ams, "mContext") as? Context
-                    if (context != null) {
-                        AccessPolicy.initialize(context)
+                    if (context == null) {
+                        SlxLog.e(TAG, "AMS#mContext is null during systemReady; services not initialized", null)
+                        return@after
                     }
-                    if (sRuntime == null && context != null) {
-                        reloadSettings()
-                        val runtime = LyricRuntime(ams, context)
-                        runtime.setSettingsSupplier { sCachedSettings }
-                        sRuntime = runtime
-                        sLegacyService = SuperLyricService(runtime)
-                        sV4Service = SuperLyricV4Service(runtime)
-                        sStatusService = SuperLyricXStatusService(runtime, ::reloadSettings)
+                    try {
+                        AccessPolicy.initialize(context)
+                    } catch (t: Throwable) {
+                        SlxLog.e(TAG, "Failed to initialize AccessPolicy", t)
+                    }
+                    if (sRuntime == null) {
+                        try {
+                            reloadSettings()
+                            val runtime = LyricRuntime(ams, context)
+                            runtime.setSettingsSupplier { sCachedSettings }
+                            sRuntime = runtime
+                            sLegacyService = SuperLyricService(runtime)
+                            sV4Service = SuperLyricV4Service(runtime)
+                            sStatusService = SuperLyricXStatusService(runtime, ::reloadSettings)
 
-                        val listener = SystemPlayStateListener(context, runtime)
-                        runtime.setSystemPlayStateListener(listener)
-                        if (listener.register()) {
-                            SlxLog.i(TAG, "SuperLyricX system service initialized")
-                        } else {
-                            SlxLog.e(TAG, "SuperLyricX initialized, but MediaSession listener failed", null)
+                            val listener = SystemPlayStateListener(context, runtime)
+                            runtime.setSystemPlayStateListener(listener)
+                            if (listener.register()) {
+                                SlxLog.i(TAG, "SuperLyricX system service initialized")
+                            } else {
+                                SlxLog.e(TAG, "SuperLyricX initialized, but MediaSession listener failed", null)
+                            }
+                        } catch (t: Throwable) {
+                            SlxLog.e(TAG, "Failed to initialize SuperLyricX system service", t)
                         }
                     }
                 }

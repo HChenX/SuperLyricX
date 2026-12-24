@@ -9,11 +9,7 @@
     <init>();
 }
 
--keep class * extends com.hchen.hooktool.ModuleEntrance {
-    <init>();
-}
-
--keep class * extends com.hchen.hooktool.AbsModule {
+-keep class * extends com.hchen.hooktool.entry.ModuleEntrance {
     <init>();
 }
 

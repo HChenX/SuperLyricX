@@ -9,18 +9,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -32,7 +31,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -56,24 +54,18 @@ import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.FloatingNavigationBar
-import top.yukonga.miuix.kmp.basic.FloatingNavigationBarItem
-import top.yukonga.miuix.kmp.basic.FloatingToolbarDefaults
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.basic.VerticalDivider
-import top.yukonga.miuix.kmp.blur.BlendColorEntry
-import top.yukonga.miuix.kmp.blur.BlurDefaults
 import top.yukonga.miuix.kmp.blur.layerBackdrop
-import top.yukonga.miuix.kmp.blur.textureBlur
+import top.yukonga.miuix.kmp.glass.GlassNavigationBar
+import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.HorizontalSplit
 import top.yukonga.miuix.kmp.icon.symbol.Info
 import top.yukonga.miuix.kmp.icon.symbol.Music1
-import top.yukonga.miuix.kmp.material.EdgeStrokes
-import top.yukonga.miuix.kmp.material.edgeStroke
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
@@ -149,48 +141,28 @@ class MainActivity : ComponentActivity() {
         val handlePagerChange = LocalHandlePagerChange.current
         val backdrop = rememberBlurBackdrop()
         val blurActive = backdrop != null
-        val isDark = isSystemInDarkTheme()
-        val floatingBarShape = RoundedCornerShape(FloatingToolbarDefaults.CornerRadius)
-        val floatingBarColor = if (blurActive) Color.Transparent else colorScheme.surfaceContainer
-        val floatingStroke = remember(isDark) {
-            if (isDark) EdgeStrokes.MiddleDark else EdgeStrokes.MiddleLight
+        val labels = navigationItems.map { stringResource(it.labelRes) }
+        val glassItems = remember(labels) {
+            navigationItems.mapIndexed { idx, item ->
+                GlassNavigationItem(
+                    icon = item.icon,
+                    label = labels[idx],
+                )
+            }
         }
 
         Scaffold(
             modifier = modifier.fillMaxSize(),
             bottomBar = {
-                FloatingNavigationBar(
-                    modifier = if (blurActive) {
-                        Modifier
-                            .textureBlur(
-                                backdrop = backdrop,
-                                shape = floatingBarShape,
-                                blurRadius = 25f,
-                                colors = BlurDefaults.blurColors(
-                                    blendColors = listOf(
-                                        BlendColorEntry(color = colorScheme.surfaceContainer.copy(alpha = 0.6f)),
-                                    ),
-                                ),
-                            )
-                            .edgeStroke(
-                                shape = floatingBarShape,
-                                stroke = floatingStroke,
-                            )
-                    } else {
-                        Modifier
-                    },
-                    color = floatingBarColor,
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    navigationItems.forEach { item ->
-                        FloatingNavigationBarItem(
-                            label = stringResource(item.labelRes),
-                            icon = item.icon,
-                            selected = pagerState.currentPage == item.index,
-                            onClick = { handlePagerChange(false, item.index) },
-                        )
-                    }
-                }
+                GlassNavigationBar(
+                    items = glassItems,
+                    selectedIndex = pagerState.currentPage,
+                    onSelect = { handlePagerChange(false, it) },
+                    backdrop = if (blurActive) backdrop else null,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp),
+                )
             },
         ) { paddingValues ->
             Box(modifier = if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier) {

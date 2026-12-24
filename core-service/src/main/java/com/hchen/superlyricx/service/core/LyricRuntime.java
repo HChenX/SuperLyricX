@@ -1024,11 +1024,46 @@ public final class LyricRuntime {
     }
 
     @Nullable
-    private static File resolveSystemCacheDir(@Nullable Context context) {
-        if (context == null) return null;
-        File dir = context.getCacheDir();
-        if (dir != null) return dir;
-        return new File("/data/system/superlyricx_cache");
+    static File resolveSystemCacheDir(@Nullable Context context) {
+        if (context != null) {
+            String pkg = null;
+            try {
+                pkg = context.getPackageName();
+            } catch (Throwable ignored) {
+            }
+            // In system_server, package "android" has no app data directory and ContextImpl#getCacheDir() throws.
+            if (pkg != null && !"android".equals(pkg)) {
+                try {
+                    File appCache = context.getCacheDir();
+                    if (isWritableDir(appCache)) return appCache;
+                } catch (Throwable t) {
+                    SlxLog.w(TAG, "Context cacheDir unavailable for " + pkg, t);
+                }
+            }
+        }
+        // LyricCacheStore creates its own "superlyricx_cache" subdir under cacheRootDir.
+        File[] candidates = new File[] {
+            new File("/data/system"),
+            new File("/data/cache"),
+        };
+        for (File base : candidates) {
+            File probe = new File(base, "superlyricx_cache");
+            if (isWritableDir(probe)) {
+                return base;
+            }
+        }
+        SlxLog.w(TAG, "No writable cache directory in system_server; running without disk cache");
+        return null;
+    }
+
+    private static boolean isWritableDir(@Nullable File dir) {
+        if (dir == null) return false;
+        try {
+            if (!dir.exists() && !dir.mkdirs()) return false;
+            return dir.isDirectory() && dir.canWrite();
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     private State buildStateLocked(@NonNull Session session, int index, long position) {
