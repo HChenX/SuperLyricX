@@ -6,6 +6,7 @@ import com.hchen.superlyricx.kernel.catalog.LyricCatalog
 import com.hchen.superlyricx.kernel.identity.TrackIdentity
 import com.hchen.superlyricx.kernel.model.LyricDoc
 import com.hchen.superlyricx.kernel.model.LyricLine
+import com.hchen.superlyricx.kernel.model.LyricWord
 import com.hchen.superlyricx.kernel.outcome.LyricOutcome
 import com.hchen.superlyricx.network.cache.LyricCacheStore
 import com.hchen.superlyricx.network.lyric.MultiSourceLyricFetcher
@@ -154,5 +155,44 @@ class RecognitionAndFetcherTest {
             },
         )
         assertNull(orchestrator.recognize(RecognitionEngineMode.OFF, req))
+    }
+
+    @Test
+    fun `default provider order prioritizes word-timed QQ and KuGou ahead of NetEase`() {
+        val names = MultiSourceLyricFetcher.defaultProviders().map { it.name }
+        assertEquals(listOf("QQMusic", "KuGou", "Netease", "LRCLIB"), names)
+    }
+
+    @Test
+    fun `fetcher prefers word-timed lyrics over line-only when a word-capable provider follows`() {
+        val lineOnly = object : OnlineLyricProvider {
+            override val name = "LineOnly"
+            override val catalog = LyricCatalog.QQ
+            override val supportsWordTimed = true
+            override fun fetch(identity: TrackIdentity, cache: LyricCacheStore?) =
+                LyricOutcome.Success(LyricDoc(listOf(LyricLine(0L, 4_000L, "plain line"))))
+        }
+        val wordTimed = object : OnlineLyricProvider {
+            override val name = "WordTimed"
+            override val catalog = LyricCatalog.KUGOU
+            override val supportsWordTimed = true
+            override fun fetch(identity: TrackIdentity, cache: LyricCacheStore?) =
+                LyricOutcome.Success(
+                    LyricDoc(
+                        listOf(
+                            LyricLine(
+                                startMs = 0L,
+                                endMs = 4_000L,
+                                text = "word line",
+                                words = listOf(LyricWord("word", 0L, 2_000L), LyricWord("line", 2_000L, 4_000L)),
+                            )
+                        )
+                    )
+                )
+        }
+        val out = MultiSourceLyricFetcher(listOf(lineOnly, wordTimed))
+            .fetch(TrackIdentity("pkg", null, "Song", "Artist", 200_000L))
+        assertTrue(out is LyricOutcome.Success)
+        assertTrue((out as LyricOutcome.Success).doc.lines.first().words.isNotEmpty())
     }
 }

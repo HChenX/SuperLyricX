@@ -40,6 +40,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.hchen.superlyricapi.SuperLyric
 import com.hchen.superlyricx.R
+import com.hchen.superlyricx.ui.data.LocalGlassBackdrop
 import com.hchen.superlyricx.ui.data.LocalHandlePagerChange
 import com.hchen.superlyricx.ui.data.LocalPagerState
 import com.hchen.superlyricx.ui.data.LocalViewModel
@@ -52,21 +53,23 @@ import com.hchen.superlyricx.ui.viewmodel.MainViewModel
 import com.hchen.superlyricx.ui.viewmodel.MainViewModelFactory
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.BasicComponent
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.basic.VerticalDivider
+import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.glass.GlassDialogButton
+import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.glass.GlassNavigationBar
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.HorizontalSplit
 import top.yukonga.miuix.kmp.icon.symbol.Info
 import top.yukonga.miuix.kmp.icon.symbol.Music1
-import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -165,17 +168,20 @@ class MainActivity : ComponentActivity() {
                 )
             },
         ) { paddingValues ->
-            Box(modifier = if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier) {
-                UiContent(
-                    paddingValues = PaddingValues(
-                        top = paddingValues.calculateTopPadding(),
-                        bottom = paddingValues.calculateBottomPadding(),
-                    ),
-                    isWideScreen = false,
-                )
+            CompositionLocalProvider(LocalGlassBackdrop provides backdrop) {
+                Box(modifier = if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier) {
+                    UiContent(
+                        paddingValues = PaddingValues(
+                            top = paddingValues.calculateTopPadding(),
+                            bottom = paddingValues.calculateBottomPadding(),
+                        ),
+                        isWideScreen = false,
+                    )
+                }
             }
             ServiceUnavailableDialog(
                 show = showUnavailable,
+                backdrop = backdrop,
                 onDismiss = onDismissUnavailable,
             )
         }
@@ -197,68 +203,73 @@ class MainActivity : ComponentActivity() {
         val scrollBehavior = MiuixScrollBehavior()
         val pagerState = LocalPagerState.current
         val handlePagerChange = LocalHandlePagerChange.current
+        val backdrop = rememberBlurBackdrop()
 
         Scaffold(modifier = modifier.fillMaxSize()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(colorScheme.surface)
-            ) {
-                Box(modifier = Modifier.weight(weight = weight)) {
-                    Scaffold(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(start = 18.dp, end = 12.dp),
-                        topBar = {
-                            TopAppBar(
-                                title = stringResource(R.string.app_name),
-                                scrollBehavior = scrollBehavior,
-                            )
-                        },
-                        popupHost = {},
-                    ) { paddingValues ->
-                        LazyColumn(
+            CompositionLocalProvider(LocalGlassBackdrop provides backdrop) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
+                        .background(colorScheme.surface)
+                ) {
+                    Box(modifier = Modifier.weight(weight = weight)) {
+                        Scaffold(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(paddingValues)
-                                .overScrollVertical()
-                                .scrollEndHaptic()
-                                .nestedScroll(scrollBehavior.nestedScrollConnection)
-                        ) {
-                            item {
-                                Card(modifier = Modifier.padding(top = 12.dp)) {
-                                    navigationItems.forEach { item ->
-                                        BasicComponent(
-                                            title = stringResource(item.labelRes),
-                                            onClick = { handlePagerChange(true, item.index) },
-                                            holdDownState = pagerState.currentPage == item.index,
-                                        )
+                                .padding(start = 18.dp, end = 12.dp),
+                            topBar = {
+                                TopAppBar(
+                                    title = stringResource(R.string.app_name),
+                                    scrollBehavior = scrollBehavior,
+                                )
+                            },
+                            popupHost = {},
+                        ) { paddingValues ->
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(paddingValues)
+                                    .overScrollVertical()
+                                    .scrollEndHaptic()
+                                    .nestedScroll(scrollBehavior.nestedScrollConnection)
+                            ) {
+                                item {
+                                    Card(modifier = Modifier.padding(top = 12.dp)) {
+                                        navigationItems.forEach { item ->
+                                            BasicComponent(
+                                                title = stringResource(item.labelRes),
+                                                onClick = { handlePagerChange(true, item.index) },
+                                                holdDownState = pagerState.currentPage == item.index,
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
-                VerticalDivider(
-                    modifier = Modifier.draggable(
-                        state = dragState,
-                        orientation = Orientation.Horizontal,
-                    )
-                )
-                Box(modifier = Modifier.weight(weight = 1f - weight)) {
-                    Scaffold(modifier = Modifier.fillMaxSize(), popupHost = {}) { paddingValues ->
-                        UiContent(
-                            paddingValues = PaddingValues(
-                                top = paddingValues.calculateTopPadding(),
-                                bottom = paddingValues.calculateBottomPadding(),
-                            ),
-                            isWideScreen = true,
+                    VerticalDivider(
+                        modifier = Modifier.draggable(
+                            state = dragState,
+                            orientation = Orientation.Horizontal,
                         )
+                    )
+                    Box(modifier = Modifier.weight(weight = 1f - weight)) {
+                        Scaffold(modifier = Modifier.fillMaxSize(), popupHost = {}) { paddingValues ->
+                            UiContent(
+                                paddingValues = PaddingValues(
+                                    top = paddingValues.calculateTopPadding(),
+                                    bottom = paddingValues.calculateBottomPadding(),
+                                ),
+                                isWideScreen = true,
+                            )
+                        }
                     }
                 }
             }
             ServiceUnavailableDialog(
                 show = showUnavailable,
+                backdrop = backdrop,
                 onDismiss = onDismissUnavailable,
             )
         }
@@ -267,25 +278,31 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun ServiceUnavailableDialog(
         show: Boolean,
+        backdrop: Backdrop?,
         onDismiss: () -> Unit,
     ) {
         val haptic = LocalHapticFeedback.current
-        OverlayDialog(
+        GlassDialog(
             show = show,
+            backdrop = backdrop,
             title = stringResource(R.string.warn),
             summary = stringResource(R.string.service_unavailable),
             onDismissRequest = onDismiss,
         ) {
-            Row(horizontalArrangement = Arrangement.Absolute.SpaceBetween) {
-                TextButton(
-                    text = stringResource(android.R.string.ok),
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                GlassDialogButton(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.Confirm)
                         onDismiss()
                     },
                     modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.textButtonColorsPrimary(),
-                )
+                    role = GlassDialogButtonRole.Primary,
+                ) {
+                    Text(
+                        text = stringResource(android.R.string.ok),
+                        style = MiuixTheme.textStyles.button,
+                    )
+                }
             }
         }
     }

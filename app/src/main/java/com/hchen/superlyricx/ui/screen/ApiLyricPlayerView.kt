@@ -80,6 +80,7 @@ internal fun ApiLyricPlayerView(
     currentIndex: Int,
     allLyrics: List<Line>?,
     paused: Boolean = false,
+    isPageVisible: Boolean = true,
 ) {
     val lyric = state.lyric
     val scope = rememberCoroutineScope()
@@ -107,13 +108,23 @@ internal fun ApiLyricPlayerView(
     val playbackSpeed = state.speed.takeIf { it.isFinite() && it > 0f } ?: 0f
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    LaunchedEffect(state.position, state.positionTimestamp, state.speed, paused, state.eventType, state.source, lifecycleOwner) {
+    LaunchedEffect(
+        state.position,
+        state.positionTimestamp,
+        state.speed,
+        paused,
+        state.eventType,
+        state.source,
+        isPageVisible,
+        lifecycleOwner,
+    ) {
+        if (!isPageVisible) return@LaunchedEffect
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             val basePos = state.position
             val baseWall = state.positionTimestamp
             val stateAllowsPlayback = state.playbackState == null || state.playbackState == PlaybackState.PLAYING
             val isStreamingPlaying = !paused &&
-                (state.eventType == "FULL" || state.eventType == "STATE") &&
+                (state.eventType == "FULL" || state.eventType == "STATE" || state.eventType == "PULL_LATEST") &&
                 state.source != "MockDebugPublisher" &&
                 lyric != null && stateAllowsPlayback && playbackSpeed > 0f
 
@@ -147,6 +158,12 @@ internal fun ApiLyricPlayerView(
     LaunchedEffect(lyric?.id) {
         isUserBrowsing = false
         if (!allLyrics.isNullOrEmpty() && currentIndex in allLyrics.indices) {
+            lyricListState.scrollToItem(currentIndex)
+        }
+    }
+    LaunchedEffect(isPageVisible) {
+        if (isPageVisible && !allLyrics.isNullOrEmpty() && currentIndex in allLyrics.indices) {
+            isUserBrowsing = false
             lyricListState.scrollToItem(currentIndex)
         }
     }

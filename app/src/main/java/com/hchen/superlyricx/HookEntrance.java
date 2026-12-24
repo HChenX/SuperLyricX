@@ -53,7 +53,7 @@ public final class HookEntrance extends ModuleEntrance {
     public void handleSystemServerStarting(@NonNull SystemServerStartingParam param) {
         super.handleSystemServerStarting(param);
         ModuleData.setClassLoader(param.getClassLoader());
-        new SuperLyricSystemService().install(param);
+        new SuperLyricSystemService(BuildConfig.DEBUG).install(param);
     }
 
     @Override

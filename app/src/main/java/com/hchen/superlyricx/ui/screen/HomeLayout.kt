@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.sp
 import com.hchen.superlyricx.R
 import com.hchen.superlyricx.network.recognition.RecognitionEngineMode
 import com.hchen.superlyricx.service.config.EngineStatusSnapshot
+import com.hchen.superlyricx.ui.data.LocalGlassBackdrop
 import com.hchen.superlyricx.ui.data.LocalPagerState
 import com.hchen.superlyricx.ui.data.LocalViewModel
 import com.hchen.superlyricx.ui.data.UIConstants
@@ -51,21 +52,23 @@ import com.hchen.superlyricx.ui.effect.BlurredBar
 import com.hchen.superlyricx.ui.effect.rememberBlurBackdrop
 import com.hchen.superlyricx.utils.LauncherIconController
 import kotlinx.coroutines.delay
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.TopAppBar
+import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
-import top.yukonga.miuix.kmp.overlay.OverlayDialog
+import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.glass.GlassDialogButton
+import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
+import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
+import top.yukonga.miuix.kmp.glass.GlassTextField
 import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
@@ -87,6 +90,7 @@ fun HomeLayout(
     val status by viewModel.engineStatus.collectAsState()
 
     val backdrop = rememberBlurBackdrop()
+    val glassBackdrop = LocalGlassBackdrop.current ?: backdrop
     val blurActive = backdrop != null
     val scrollBehavior = MiuixScrollBehavior()
 
@@ -192,10 +196,11 @@ fun HomeLayout(
                             title = stringResource(R.string.setting_hook_capture_bypass),
                             summary = stringResource(R.string.setting_hook_capture_bypass_summary),
                         )
-                        OverlayDropdownPreference(
+                        GlassDropdownPreference(
                             items = recognitionModeLabels,
                             selectedIndex = recognitionModes.indexOf(settings.recognitionMode).coerceAtLeast(0),
                             title = stringResource(R.string.setting_recognition_engine),
+                            backdrop = glassBackdrop,
                             onSelectedIndexChange = { index ->
                                 recognitionModes.getOrNull(index)?.let { viewModel.setRecognitionMode(it) }
                             },
@@ -231,10 +236,11 @@ fun HomeLayout(
                             .padding(horizontal = 12.dp)
                             .padding(bottom = 12.dp)
                     ) {
-                        OverlayDropdownPreference(
+                        GlassDropdownPreference(
                             items = logLevels,
                             selectedIndex = logLevel.coerceIn(0, logLevels.lastIndex),
                             title = stringResource(R.string.log_level),
+                            backdrop = glassBackdrop,
                             onSelectedIndexChange = { index ->
                                 viewModel.setLogLevel(index)
                             },
@@ -273,6 +279,7 @@ fun HomeLayout(
         AuddKeyDialog(
             show = showAuddKeyDialog,
             initialKey = settings.auddApiKey,
+            backdrop = glassBackdrop,
             onDismiss = { showAuddKeyDialog = false },
             onSave = { viewModel.setAuddApiKey(it) },
         )
@@ -283,6 +290,7 @@ fun HomeLayout(
 private fun AuddKeyDialog(
     show: Boolean,
     initialKey: String,
+    backdrop: Backdrop?,
     onDismiss: () -> Unit,
     onSave: (String) -> Unit,
 ) {
@@ -296,8 +304,9 @@ private fun AuddKeyDialog(
         }
     }
 
-    OverlayDialog(
+    GlassDialog(
         show = show,
+        backdrop = backdrop,
         title = stringResource(R.string.setting_audd_key),
         summary = stringResource(R.string.setting_audd_key_hint),
         onDismissRequest = {
@@ -305,25 +314,28 @@ private fun AuddKeyDialog(
             onDismiss()
         },
     ) {
-        TextField(
+        GlassTextField(
             state = textFieldState,
             lineLimits = TextFieldLineLimits.SingleLine,
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.Absolute.SpaceBetween) {
-            TextButton(
-                text = stringResource(android.R.string.cancel),
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            GlassDialogButton(
                 onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.Reject)
                     focusManager.clearFocus()
                     onDismiss()
                 },
                 modifier = Modifier.weight(1f),
-            )
-            Spacer(Modifier.width(16.dp))
-            TextButton(
-                text = stringResource(android.R.string.ok),
+                role = GlassDialogButtonRole.Normal,
+            ) {
+                Text(
+                    text = stringResource(android.R.string.cancel),
+                    style = MiuixTheme.textStyles.button,
+                )
+            }
+            GlassDialogButton(
                 onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.Confirm)
                     focusManager.clearFocus()
@@ -331,8 +343,13 @@ private fun AuddKeyDialog(
                     onDismiss()
                 },
                 modifier = Modifier.weight(1f),
-                colors = ButtonDefaults.textButtonColorsPrimary(),
-            )
+                role = GlassDialogButtonRole.Primary,
+            ) {
+                Text(
+                    text = stringResource(android.R.string.ok),
+                    style = MiuixTheme.textStyles.button,
+                )
+            }
         }
     }
 }

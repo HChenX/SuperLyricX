@@ -4,6 +4,7 @@ import android.app.Notification
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.util.ArrayMap
+import com.hchen.hooktool.config.HookConfig
 import com.hchen.hooktool.kt.MissingPolicy
 import com.hchen.hooktool.kt.argOrNull
 import com.hchen.hooktool.kt.hook
@@ -18,21 +19,37 @@ import java.lang.reflect.Method
 
 /**
  * Installs system_server hooks using `hooktool-kt` DSL:
- * - AMS systemReady -> initializes [LyricRuntime], [SystemPlayStateListener], and dual Binder facades.
+ * - AMS systemReady (before + after): creates [LyricRuntime] and dual Binder facades BEFORE
+ *   `systemReady` launches `com.android.systemui`, then registers [SystemPlayStateListener]
+ *   once `MediaSessionService` is up.
  * - AMS attachApplicationLocked + getCommonServicesLocked -> exposes `super_lyric` (3.x),
  *   `super_lyric.v4` (4.0), and module-only `super_lyric.x.status`.
  * - AMS appDiedLocked -> cleans up active playback / publishers on process death.
  * - NotificationManagerService enqueueNotificationInternal -> passively collects media notification extras.
  */
-class SuperLyricSystemService {
+class SuperLyricSystemService(
+    private val forceDebugLog: Boolean = false,
+) {
 
     fun install(param: XposedModuleInterface.SystemServerStartingParam) {
+        sForceDebugLog = forceDebugLog
+        if (forceDebugLog) {
+            HookConfig.setLogLevel(HookConfig.LOG_D)
+        }
         val cl = param.classLoader
 
         hook("com.android.server.am.ActivityManagerService", cl) {
             onMissing(MissingPolicy.REPORT)
 
             methods({ it.name == "systemReady" }) {
+                before {
+                    // SystemUI (hosting receivers such as SuperIslandLyric) starts inside
+                    // AMS#systemReady's goingCallback before `after` runs; initialize Binder
+                    // facades here so early system processes receive super_lyric / super_lyric.v4.
+                    val ams = thisObject ?: return@before
+                    val context = Reflect.getObjectFieldIfExists(ams, "mContext") as? Context ?: return@before
+                    ensureCoreInitialized(ams, context)
+                }
                 after {
                     val ams = thisObject ?: return@after
                     val context = Reflect.getObjectFieldIfExists(ams, "mContext") as? Context
@@ -40,30 +57,20 @@ class SuperLyricSystemService {
                         SlxLog.e(TAG, "AMS#mContext is null during systemReady; services not initialized", null)
                         return@after
                     }
-                    try {
-                        AccessPolicy.initialize(context)
-                    } catch (t: Throwable) {
-                        SlxLog.e(TAG, "Failed to initialize AccessPolicy", t)
-                    }
-                    if (sRuntime == null) {
+                    ensureCoreInitialized(ams, context)
+                    val runtime = sRuntime ?: return@after
+                    if (!sListenerRegistered) {
                         try {
-                            reloadSettings()
-                            val runtime = LyricRuntime(ams, context)
-                            runtime.setSettingsSupplier { sCachedSettings }
-                            sRuntime = runtime
-                            sLegacyService = SuperLyricService(runtime)
-                            sV4Service = SuperLyricV4Service(runtime)
-                            sStatusService = SuperLyricXStatusService(runtime, ::reloadSettings)
-
                             val listener = SystemPlayStateListener(context, runtime)
                             runtime.setSystemPlayStateListener(listener)
                             if (listener.register()) {
-                                SlxLog.i(TAG, "SuperLyricX system service initialized")
+                                sListenerRegistered = true
+                                SlxLog.i(TAG, "SuperLyricX MediaSession listener registered")
                             } else {
                                 SlxLog.e(TAG, "SuperLyricX initialized, but MediaSession listener failed", null)
                             }
                         } catch (t: Throwable) {
-                            SlxLog.e(TAG, "Failed to initialize SuperLyricX system service", t)
+                            SlxLog.e(TAG, "Failed to register SystemPlayStateListener", t)
                         }
                     }
                 }
@@ -95,15 +102,27 @@ class SuperLyricSystemService {
                         (argOrNull<Boolean>(0) ?: true)
                     if (uid != null && !isIsolated) {
                         val level = AccessPolicy.levelForUid(uid)
+                        var exposedLegacy = false
+                        var exposedV4 = false
                         if (level.allowsLegacy()) {
-                            sLegacyService?.let { filtered[AccessPolicy.LEGACY_SERVICE] = it }
+                            sLegacyService?.let {
+                                filtered[AccessPolicy.LEGACY_SERVICE] = it
+                                exposedLegacy = true
+                            }
                         }
                         if (level.allowsV4()) {
-                            sV4Service?.let { filtered[AccessPolicy.V4_SERVICE] = it }
+                            sV4Service?.let {
+                                filtered[AccessPolicy.V4_SERVICE] = it
+                                exposedV4 = true
+                            }
                         }
                         if (AccessPolicy.isModuleUid(uid)) {
                             sStatusService?.let { filtered[SlxPrefs.STATUS_SERVICE_NAME] = it }
                         }
+                        SlxLog.d(
+                            TAG,
+                            "Bind services uid=$uid level=$level exposed(v3=$exposedLegacy,v4=$exposedV4)",
+                        )
                     }
                     result = filtered
                 }
@@ -161,6 +180,12 @@ class SuperLyricSystemService {
         private const val TAG = "SLX-SystemService"
 
         @Volatile
+        private var sForceDebugLog: Boolean = false
+
+        @Volatile
+        private var sListenerRegistered: Boolean = false
+
+        @Volatile
         private var sRuntime: LyricRuntime? = null
 
         @Volatile
@@ -177,6 +202,28 @@ class SuperLyricSystemService {
 
         private val sBindUid = ThreadLocal<Int>()
 
+        @Synchronized
+        private fun ensureCoreInitialized(ams: Any, context: Context) {
+            try {
+                AccessPolicy.initialize(context)
+            } catch (t: Throwable) {
+                SlxLog.e(TAG, "Failed to initialize AccessPolicy", t)
+            }
+            if (sRuntime != null) return
+            try {
+                reloadSettings()
+                val runtime = LyricRuntime(ams, context)
+                runtime.setSettingsSupplier { sCachedSettings }
+                sRuntime = runtime
+                sLegacyService = SuperLyricService(runtime)
+                sV4Service = SuperLyricV4Service(runtime)
+                sStatusService = SuperLyricXStatusService(runtime, ::reloadSettings)
+                SlxLog.i(TAG, "SuperLyricX core runtime and dual Binder facades ready (debug=$sForceDebugLog)")
+            } catch (t: Throwable) {
+                SlxLog.e(TAG, "Failed to initialize SuperLyricX core runtime", t)
+            }
+        }
+
         @JvmStatic
         fun reloadSettings() {
             try {
@@ -192,7 +239,26 @@ class SuperLyricSystemService {
                     auddApiKey = prefs.getString(SlxPrefs.KEY_AUDD_API_KEY, "").orEmpty(),
                     offsetCalibrationEnabled = prefs.getBoolean(SlxPrefs.KEY_OFFSET_CALIBRATION, true),
                 )
+                val level = if (sForceDebugLog) {
+                    HookConfig.LOG_D
+                } else {
+                    when (prefs.getInt(SlxPrefs.KEY_LOG_LEVEL, 0)) {
+                        1 -> HookConfig.LOG_W
+                        2 -> HookConfig.LOG_E
+                        3 -> HookConfig.LOG_D
+                        else -> HookConfig.LOG_I
+                    }
+                }
+                HookConfig.setLogLevel(level)
+                SlxLog.d(
+                    TAG,
+                    "Reloaded settings: privCap=${sCachedSettings.privilegedCaptureEnabled}" +
+                        " hookBypass=${sCachedSettings.hookCaptureBypassEnabled}" +
+                        " mode=${sCachedSettings.recognitionMode}" +
+                        " offsetCal=${sCachedSettings.offsetCalibrationEnabled} logLevel=$level",
+                )
             } catch (t: Throwable) {
+                if (sForceDebugLog) HookConfig.setLogLevel(HookConfig.LOG_D)
                 SlxLog.w(TAG, "Failed to reload remote settings", t)
             }
         }

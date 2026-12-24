@@ -50,4 +50,9 @@ class LyricRuntimeCacheDirTest {
             LyricRuntime.resolveSystemCacheDir(brokenContext)
         }
     }
+
+    @Test
+    fun systemUidReceivesBothServicesEvenBeforeAccessPolicyContextInitializes() {
+        assertEquals(AccessPolicy.Level.BOTH, AccessPolicy.levelForUid(1000))
+    }
 }

@@ -215,4 +215,41 @@ class UniversalLyricEngineTest {
         assertEquals(EngineResolutionState.MATCHED, engine.currentStatus().resolutionState)
         assertTrue(engine.currentStatus().pollutionDetected)
     }
+
+    @Test
+    fun `track switch notifies clear before async resolution completes`() {
+        val clearedPackages = ArrayList<String>()
+        val fetcher = MultiSourceLyricFetcher(
+            providers = listOf(object : OnlineLyricProvider {
+                override val name = "Fail"
+                override val catalog = LyricCatalog.QQ
+                override fun fetch(identity: TrackIdentity, cache: LyricCacheStore?) =
+                    LyricOutcome.TransientFailure(null)
+            })
+        )
+        val engine = UniversalLyricEngine(
+            lyricFetcher = fetcher,
+            recognitionOrchestrator = RecognitionOrchestrator(),
+            audioSourceFactory = { null },
+            settingsProvider = { EngineSettings(privilegedCaptureEnabled = false, recognitionMode = RecognitionEngineMode.OFF) },
+            callback = object : UniversalLyricEngine.Callback {
+                override fun isNativePublisher(packageName: String) = false
+                override fun currentPlaybackPositionMs(packageName: String) = 0L
+                override fun isPlaying(packageName: String) = true
+                override fun uidForPackage(packageName: String) = 10004
+                override fun onEngineTrackChanged(packageName: String) {
+                    clearedPackages += packageName
+                }
+
+                override fun onEngineLyricResolved(packageName: String, doc: LyricDoc, offsetMs: Long, source: EngineLyricSource) = Unit
+                override fun onEngineOffsetCalibrated(packageName: String, offsetMs: Long) = Unit
+                override fun onStatusUpdated(snapshot: EngineStatusSnapshot) = Unit
+            },
+            executor = DirectExecutor(),
+        )
+
+        engine.onMediaSnapshot(MediaSnapshot("com.player", title = "Track A", artist = "Artist", durationMs = 180_000L, timestampMs = 1_000L))
+        engine.onMediaSnapshot(MediaSnapshot("com.player", title = "Track B", artist = "Artist", durationMs = 240_000L, timestampMs = 5_000L))
+        assertEquals(listOf("com.player", "com.player"), clearedPackages)
+    }
 }

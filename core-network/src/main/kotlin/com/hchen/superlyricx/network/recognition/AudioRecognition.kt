@@ -419,14 +419,16 @@ class RecognitionOrchestrator(
     fun recognize(
         mode: RecognitionEngineMode,
         request: RecognitionRequest,
+        allowCache: Boolean = true,
         isCancelled: () -> Boolean = { false },
     ): RecognitionResult? {
         if (mode == RecognitionEngineMode.OFF) return null
 
         val safeCacheKey = request.cacheKey?.replace(Regex("[^A-Za-z0-9._-]"), "_")?.take(96)
-        if (safeCacheKey != null && cache != null) {
+        if (allowCache && safeCacheKey != null && cache != null) {
             cache.getText(LyricCacheStore.NS_RECOGNITION, safeCacheKey)?.let { cached ->
-                RecognitionResult.fromJsonString(cached)?.let { return it }
+                // Never reuse a position-dependent matchOffsetMs from an earlier playback run.
+                RecognitionResult.fromJsonString(cached)?.let { return it.copy(matchOffsetMs = null) }
             }
         }
 

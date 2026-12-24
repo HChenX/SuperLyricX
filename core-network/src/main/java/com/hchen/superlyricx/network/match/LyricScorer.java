@@ -485,7 +485,9 @@ public final class LyricScorer {
         } else if (delta <= 3000L) {
             return 80.0;
         } else if (delta <= 5000L) {
-            return 50.0;
+            return 55.0;
+        } else if (delta <= 8000L) {
+            return 30.0;
         } else {
             return 0.0;
         }

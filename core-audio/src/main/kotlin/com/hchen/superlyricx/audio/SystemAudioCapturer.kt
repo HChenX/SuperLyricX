@@ -1,8 +1,10 @@
 package com.hchen.superlyricx.audio
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Binder
@@ -13,17 +15,26 @@ import com.hchen.hooktool.reflect.Reflect
 /**
  * Tier 1 privileged system-side audio playback capturer.
  *
- * Runs inside `system_server` (which holds `CAPTURE_AUDIO_OUTPUT`) or a privileged context
- * and opens a short-lived in-memory 16kHz mono `AudioRecord` filtered by target UID when
- * the hidden AudioMix / AudioPlaybackCapture builder path is available, falling back to
- * `REMOTE_SUBMIX` capture. Always releases `AudioRecord` immediately on [close].
+ * Runs inside `system_server` (which holds `CAPTURE_AUDIO_OUTPUT` and `MODIFY_AUDIO_ROUTING`)
+ * and opens a short-lived in-memory 16kHz mono `AudioRecord` via a temporary `AudioPolicy`
+ * with `ROUTE_FLAG_LOOP_BACK_RENDER` (`0x3`, so playback is NEVER muted to speakers/Bluetooth),
+ * filtered by target UID when supported. Always unregisters the policy and releases `AudioRecord`
+ * unconditionally in [close].
  */
 object SystemAudioCapturer {
     private const val TAG = "SLXDiag"
     const val SAMPLE_RATE = PcmRingBuffer.DEFAULT_SAMPLE_RATE
 
+    // Hidden AOSP AudioMix / AudioMixingRule constants
+    private const val ROUTE_FLAG_RENDER = 0x1
+    private const val ROUTE_FLAG_LOOP_BACK = 0x2
+    private const val ROUTE_FLAG_LOOP_BACK_RENDER = ROUTE_FLAG_RENDER or ROUTE_FLAG_LOOP_BACK
+    private const val RULE_MATCH_ATTRIBUTE_USAGE = 0x1
+    private const val RULE_MATCH_UID = 0x4
+
+    @JvmOverloads
     @SuppressLint("MissingPermission")
-    fun openForUid(targetUid: Int): AudioPcmSource? {
+    fun openForUid(targetUid: Int, context: Context? = null): AudioPcmSource? {
         val token = Binder.clearCallingIdentity()
         return try {
             val minBuf = AudioRecord.getMinBufferSize(
@@ -31,7 +42,10 @@ object SystemAudioCapturer {
                 AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT,
             )
-            if (minBuf <= 0) return null
+            if (minBuf <= 0) {
+                Host.get().log(HookConfig.LOG_W, TAG, "AudioRecord.getMinBufferSize failed: $minBuf", null)
+                return null
+            }
             val bufferSize = maxOf(minBuf * 2, SAMPLE_RATE * 2) // >= 1s buffer
 
             val format = AudioFormat.Builder()
@@ -40,6 +54,16 @@ object SystemAudioCapturer {
                 .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
                 .build()
 
+            if (context != null) {
+                // 1) Preferred: AudioPolicy with ROUTE_FLAG_LOOP_BACK_RENDER + UID filter
+                if (targetUid > 0) {
+                    openAudioPolicyCapture(context, format, targetUid)?.let { return it }
+                }
+                // 2) Fallback: AudioPolicy with ROUTE_FLAG_LOOP_BACK_RENDER for USAGE_MEDIA
+                openAudioPolicyCapture(context, format, -1)?.let { return it }
+            }
+
+            // 3) Legacy fallback: direct REMOTE_SUBMIX AudioRecord
             val record = buildPrivilegedAudioRecord(targetUid, format, bufferSize)
                 ?: buildSubmixFallback(format, bufferSize)
                 ?: return null
@@ -51,12 +75,160 @@ object SystemAudioCapturer {
                 }
                 return null
             }
-            AudioRecordPcmSource(record, SAMPLE_RATE)
+            Host.get().log(HookConfig.LOG_D, TAG, "Opened fallback REMOTE_SUBMIX capture for uid=$targetUid", null)
+            AudioRecordPcmSource(record, SAMPLE_RATE, onCloseHook = null)
         } catch (t: Throwable) {
             Host.get().log(HookConfig.LOG_W, TAG, "Failed to open Tier 1 AudioRecord for uid=$targetUid", t)
             null
         } finally {
             Binder.restoreCallingIdentity(token)
+        }
+    }
+
+    /**
+     * Registers a transient `AudioPolicy` using `ROUTE_FLAG_LOOP_BACK_RENDER` (`0x3`) so media
+     * audio is simultaneously rendered to the active output device AND looped back to our
+     * in-memory `AudioRecord` sink.
+     */
+    private fun openAudioPolicyCapture(
+        context: Context,
+        format: AudioFormat,
+        filterUid: Int,
+    ): AudioPcmSource? {
+        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return null
+        var registeredPolicy: Any? = null
+        try {
+            val mixingRuleBuilderCls = Class.forName("android.media.audiopolicy.AudioMixingRule\$Builder")
+            val audioMixBuilderCls = Class.forName("android.media.audiopolicy.AudioMix\$Builder")
+            val audioPolicyBuilderCls = Class.forName("android.media.audiopolicy.AudioPolicy\$Builder")
+            val audioMixingRuleCls = Class.forName("android.media.audiopolicy.AudioMixingRule")
+            val audioMixCls = Class.forName("android.media.audiopolicy.AudioMix")
+            val audioPolicyCls = Class.forName("android.media.audiopolicy.AudioPolicy")
+
+            val ruleBuilder = mixingRuleBuilderCls.getDeclaredConstructor().newInstance()
+            val mediaAttr = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build()
+            Reflect.callMethod(ruleBuilder, "addRule", mediaAttr, RULE_MATCH_ATTRIBUTE_USAGE)
+            if (filterUid > 0) {
+                val addMixRule = Reflect.findMethodExactIfExists(
+                    mixingRuleBuilderCls,
+                    "addMixRule",
+                    Int::class.javaPrimitiveType,
+                    Any::class.java,
+                )
+                if (addMixRule != null) {
+                    Reflect.callMethod(addMixRule, ruleBuilder, RULE_MATCH_UID, filterUid)
+                }
+            }
+            val allowPriv = Reflect.findMethodExactIfExists(
+                mixingRuleBuilderCls,
+                "allowPrivilegedPlaybackCapture",
+                Boolean::class.javaPrimitiveType,
+            )
+            if (allowPriv != null) {
+                Reflect.callMethod(allowPriv, ruleBuilder, true)
+            }
+            val mixingRule = Reflect.callMethod(ruleBuilder, "build") ?: return null
+
+            val mixBuilder = audioMixBuilderCls.getDeclaredConstructor(audioMixingRuleCls).newInstance(mixingRule)
+            Reflect.callMethod(mixBuilder, "setFormat", format)
+            Reflect.callMethod(mixBuilder, "setRouteFlags", ROUTE_FLAG_LOOP_BACK_RENDER)
+            val mix = Reflect.callMethod(mixBuilder, "build") ?: return null
+
+            val policyBuilder = audioPolicyBuilderCls.getDeclaredConstructor(Context::class.java).newInstance(context)
+            Reflect.callMethod(policyBuilder, "addMix", mix)
+            val policy = Reflect.callMethod(policyBuilder, "build") ?: return null
+
+            val regMethod = Reflect.findMethodExactIfExists(
+                AudioManager::class.java,
+                "registerAudioPolicy",
+                audioPolicyCls,
+            ) ?: return null
+            val status = (Reflect.callMethod(regMethod, audioManager, policy) as? Int) ?: -1
+            if (status != 0) {
+                Host.get().log(
+                    HookConfig.LOG_D,
+                    TAG,
+                    "AudioPolicy register failed (status=$status, filterUid=$filterUid)",
+                    null,
+                )
+                return null
+            }
+            registeredPolicy = policy
+
+            val createSink = Reflect.findMethodExactIfExists(
+                audioPolicyCls,
+                "createAudioRecordSink",
+                audioMixCls,
+            )
+            val record = (if (createSink != null) Reflect.callMethod(createSink, policy, mix) else null) as? AudioRecord
+            if (record == null || record.state != AudioRecord.STATE_INITIALIZED) {
+                if (record != null) {
+                    try {
+                        record.release()
+                    } catch (_: Throwable) {
+                    }
+                }
+                unregisterPolicy(audioManager, audioPolicyCls, policy)
+                registeredPolicy = null
+                return null
+            }
+
+            Host.get().log(
+                HookConfig.LOG_D,
+                TAG,
+                "Opened AudioPolicy LOOP_BACK_RENDER capture (filterUid=$filterUid)",
+                null,
+            )
+            val policyRef = policy
+            return AudioRecordPcmSource(record, SAMPLE_RATE) {
+                val closeToken = Binder.clearCallingIdentity()
+                try {
+                    unregisterPolicy(audioManager, audioPolicyCls, policyRef)
+                } finally {
+                    Binder.restoreCallingIdentity(closeToken)
+                }
+            }
+        } catch (t: Throwable) {
+            Host.get().log(
+                HookConfig.LOG_D,
+                TAG,
+                "AudioPolicy capture unavailable (filterUid=$filterUid): ${t.message}",
+                null,
+            )
+            if (registeredPolicy != null) {
+                try {
+                    val audioPolicyCls = Class.forName("android.media.audiopolicy.AudioPolicy")
+                    unregisterPolicy(audioManager, audioPolicyCls, registeredPolicy)
+                } catch (_: Throwable) {
+                }
+            }
+            return null
+        }
+    }
+
+    private fun unregisterPolicy(audioManager: AudioManager, audioPolicyCls: Class<*>, policy: Any) {
+        val asyncMethod = Reflect.findMethodExactIfExists(
+            AudioManager::class.java,
+            "unregisterAudioPolicyAsync",
+            audioPolicyCls,
+        )
+        if (asyncMethod != null) {
+            try {
+                Reflect.callMethod(asyncMethod, audioManager, policy)
+            } catch (_: Throwable) {
+            }
+            return
+        }
+        val syncMethod = Reflect.findMethodExactIfExists(
+            AudioManager::class.java,
+            "unregisterAudioPolicy",
+            audioPolicyCls,
+        )
+        if (syncMethod != null) {
+            try {
+                Reflect.callMethod(syncMethod, audioManager, policy)
+            } catch (_: Throwable) {
+            }
         }
     }
 
@@ -66,8 +238,6 @@ object SystemAudioCapturer {
         format: AudioFormat,
         bufferSize: Int,
     ): AudioRecord? {
-        // Use AudioAttributes internal capture preset (AudioSource.REMOTE_SUBMIX / internal playback)
-        // combined with AudioRecord.Builder when available in system_server.
         return try {
             val attrBuilder = AudioAttributes.Builder()
             val setCapturePreset = Reflect.findMethodExactIfExists(
@@ -129,6 +299,7 @@ object SystemAudioCapturer {
     private class AudioRecordPcmSource(
         private val record: AudioRecord,
         override val sampleRate: Int,
+        private val onCloseHook: (() -> Unit)?,
     ) : AudioPcmSource {
         private var shortBuf = ShortArray(1600)
 
@@ -161,6 +332,10 @@ object SystemAudioCapturer {
             }
             try {
                 record.release()
+            } catch (_: Throwable) {
+            }
+            try {
+                onCloseHook?.invoke()
             } catch (_: Throwable) {
             }
         }

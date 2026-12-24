@@ -103,6 +103,9 @@ public final class AccessPolicy {
 
     public static Level levelForUid(int uid) {
         if (uid <= 0) return Level.DENY;
+        // System UIDs (e.g. system_server / com.android.systemui) attach during systemReady
+        // before AccessPolicy#initialize may have completed; always grant BOTH immediately.
+        if (uid < Process.FIRST_APPLICATION_UID) return Level.BOTH;
         Level cached = sLevels.get(uid);
         if (cached != null) return cached;
         Context context = sContext;

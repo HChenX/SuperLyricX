@@ -23,16 +23,20 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import java.util.Locale
 
 interface OnlineLyricProvider {
     val name: String
     val catalog: LyricCatalog
+    val supportsWordTimed: Boolean get() = false
     fun fetch(identity: TrackIdentity, cache: LyricCacheStore?): LyricOutcome
 }
 
 /**
- * Multi-source online lyric recall with strict scoring and non-falsifying outcome semantics.
+ * Multi-source online lyric recall with strict scoring, word-by-word quality preference,
+ * and non-falsifying outcome semantics.
  *
+ * Default priority favors word-by-word providers first (QQ QRC -> KuGou KRC -> NetEase -> LRCLIB).
  * Never turns a search miss, network error, or parse failure into [LyricOutcome.NoLyrics].
  */
 class MultiSourceLyricFetcher(
@@ -44,7 +48,6 @@ class MultiSourceLyricFetcher(
             return LyricOutcome.Unsupported("empty identity")
         }
 
-        // Prioritize the provider matching a known catalogId (e.g., from NetEase AFP recognition).
         val preferredCatalog = identity.catalogId?.catalog
         val ordered = if (preferredCatalog != null) {
             providers.sortedByDescending { it.catalog == preferredCatalog }
@@ -52,28 +55,52 @@ class MultiSourceLyricFetcher(
             providers
         }
 
+        NetworkDiag.d(
+            TAG,
+            "Fetch start: title=\"${identity.title}\" artist=\"${identity.artist}\"" +
+                " dur=${identity.durationMs}ms order=${ordered.joinToString(",") { it.name }}",
+        )
+
         var explicitNoLyrics: LyricOutcome.NoLyrics? = null
         var lastFailure: Throwable? = null
+        var lineOnlyFallback: LyricOutcome.Success? = null
 
-        for (provider in ordered) {
+        for (idx in ordered.indices) {
             if (isCancelled()) return LyricOutcome.TransientFailure(null)
-            when (val outcome = runCatching { provider.fetch(identity, cache) }
-                .getOrElse { LyricOutcome.TransientFailure(it) }) {
-                is LyricOutcome.Success -> return outcome
+            val provider = ordered[idx]
+            val outcome = runCatching { provider.fetch(identity, cache) }
+                .getOrElse { LyricOutcome.TransientFailure(it) }
+            when (outcome) {
+                is LyricOutcome.Success -> {
+                    val hasWords = outcome.doc.lines.any { it.words.isNotEmpty() }
+                    NetworkDiag.d(
+                        TAG,
+                        "Provider ${provider.name} matched: lines=${outcome.doc.lines.size} wordTimed=$hasWords",
+                    )
+                    if (hasWords) return outcome
+                    if (lineOnlyFallback == null) lineOnlyFallback = outcome
+                    val hasMoreWordProviders = ordered.drop(idx + 1).any { it.supportsWordTimed }
+                    if (!hasMoreWordProviders) return lineOnlyFallback
+                }
+
                 is LyricOutcome.NoLyrics -> {
+                    NetworkDiag.d(TAG, "Provider ${provider.name} reported NoLyrics: $outcome")
                     if (explicitNoLyrics == null) explicitNoLyrics = outcome
                 }
 
                 is LyricOutcome.TransientFailure -> {
+                    NetworkDiag.d(TAG, "Provider ${provider.name} transient miss/failure: ${outcome.cause?.message ?: "no match"}")
                     outcome.cause?.let { lastFailure = it }
                 }
 
-                is LyricOutcome.Unsupported -> Unit
+                is LyricOutcome.Unsupported -> {
+                    NetworkDiag.d(TAG, "Provider ${provider.name} unsupported: $outcome")
+                }
             }
         }
 
-        // Only return NoLyrics if at least one provider explicitly confirmed instrumental/no-lyrics
-        // and no transient failure masked another source, or if all tried providers agreed.
+        if (lineOnlyFallback != null) return lineOnlyFallback
+
         if (explicitNoLyrics != null && lastFailure == null) {
             return explicitNoLyrics
         }
@@ -81,17 +108,434 @@ class MultiSourceLyricFetcher(
     }
 
     companion object {
+        private const val TAG = "LyricFetcher"
+
         @JvmStatic
         fun createDefault(cache: LyricCacheStore? = null): MultiSourceLyricFetcher =
             MultiSourceLyricFetcher(defaultProviders(HttpClients.standard), cache)
 
         fun defaultProviders(client: OkHttpClient = HttpClients.standard): List<OnlineLyricProvider> = listOf(
-            NeteaseLyricProvider(client),
-            KuGouLyricProvider(client),
             QqLyricProvider(client),
+            KuGouLyricProvider(client),
+            NeteaseLyricProvider(client),
             LrcLibLyricProvider(client),
         )
     }
+}
+
+class QqLyricProvider(
+    private val client: OkHttpClient = HttpClients.standard,
+) : OnlineLyricProvider {
+    override val name: String = "QQMusic"
+    override val catalog: LyricCatalog = LyricCatalog.QQ
+    override val supportsWordTimed: Boolean = true
+
+    override fun fetch(identity: TrackIdentity, cache: LyricCacheStore?): LyricOutcome {
+        val directMid = CatalogIds.lyricId(identity, LyricCatalog.QQ, CatalogIds::qqMid)
+        val candidates = if (directMid != null) {
+            listOf(directMid to 0L)
+        } else {
+            searchCandidates(identity)
+        }
+        if (candidates.isEmpty()) return LyricOutcome.TransientFailure(null)
+
+        var lastError: Throwable? = null
+        for ((mid, songId) in candidates) {
+            val cached = cache?.getText(LyricCacheStore.NS_QQ, mid)
+            try {
+                val data = cached?.let { JSONObject(it) } ?: fetchLyricData(mid, songId) ?: continue
+                val lyricRaw = data.optString("lyric", "")
+                if (lyricRaw.isEmpty()) continue
+                val mainText = decryptField(lyricRaw) ?: continue
+                val transText = runCatching { decryptField(data.optString("trans", "")) }.getOrNull()
+                val romaText = runCatching { decryptField(data.optString("roma", "")) }.getOrNull()
+
+                val doc = LyricPipeline.parse(
+                    LyricRequest(
+                        format = LyricFormat.QRC,
+                        text = mainText,
+                        translationText = transText,
+                        phoneticText = romaText,
+                        title = identity.title,
+                        artist = identity.artist,
+                        durationMs = identity.durationMs,
+                        lyricId = "qq:$mid",
+                    )
+                )
+                if (doc != null && !doc.isEmpty) {
+                    if (cached == null) cache?.putAsync(LyricCacheStore.NS_QQ, mid, data.toString())
+                    return LyricOutcome.Success(doc)
+                }
+            } catch (t: Throwable) {
+                lastError = t
+                NetworkDiag.d(name, "QRC candidate mid=$mid failed: ${t.message}")
+                if (cached != null) cache.delete(LyricCacheStore.NS_QQ, mid)
+            }
+        }
+        return LyricOutcome.TransientFailure(lastError)
+    }
+
+    private fun decryptField(raw: String): String? {
+        if (raw.isEmpty()) return null
+        val bytes = PayloadBytes.decode(raw)
+        if (bytes.isEmpty()) return null
+        return QrcCipher.decrypt(bytes)
+    }
+
+    private fun searchCandidates(identity: TrackIdentity): List<Pair<String, Long>> {
+        if (identity.title.isBlank()) return emptyList()
+        val kw = if (identity.artist.isBlank()) identity.title else "${identity.title} ${identity.artist}"
+        val primary = searchViaClientSearchCp(kw, identity)
+        if (primary.isNotEmpty()) return primary
+
+        val smart = searchViaSmartbox(kw, identity)
+        if (smart.isNotEmpty()) return smart
+
+        val musicu = searchViaMusicu(kw, identity)
+        if (musicu.isNotEmpty()) return musicu
+
+        // Fallback to title-only search if combined query missed (still strictly scored against artist & duration).
+        if (identity.artist.isNotBlank()) {
+            val titleOnly = searchViaClientSearchCp(identity.title, identity)
+            if (titleOnly.isNotEmpty()) return titleOnly
+        }
+        return emptyList()
+    }
+
+    private fun searchViaClientSearchCp(keyword: String, identity: TrackIdentity): List<Pair<String, Long>> {
+        val encoded = URLEncoder.encode(keyword, StandardCharsets.UTF_8.name())
+        val url = "https://c.y.qq.com/soso/fcgi-bin/client_search_cp?p=1&n=8&w=$encoded&format=json"
+        val raw = getText(url) ?: return emptyList()
+        val songs = runCatching {
+            JSONObject(raw).optJSONObject("data")?.optJSONObject("song")?.optJSONArray("list")
+        }.getOrNull() ?: return emptyList()
+        return rankSongs(songs, identity, keyword, "client_search_cp")
+    }
+
+    private fun searchViaSmartbox(keyword: String, identity: TrackIdentity): List<Pair<String, Long>> {
+        val encoded = URLEncoder.encode(keyword, StandardCharsets.UTF_8.name())
+        val url = "https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg?key=$encoded&format=json"
+        val raw = getText(url) ?: return emptyList()
+        val items = runCatching {
+            JSONObject(raw).optJSONObject("data")?.optJSONObject("song")?.optJSONArray("itemlist")
+        }.getOrNull() ?: return emptyList()
+        return rankSongs(items, identity, keyword, "smartbox")
+    }
+
+    private fun searchViaMusicu(keyword: String, identity: TrackIdentity): List<Pair<String, Long>> {
+        val payload = JSONObject().apply {
+            put("comm", JSONObject().apply {
+                put("ct", "11")
+                put("cv", "1003006")
+                put("v", "1003006")
+                put("tmeAppID", "qqmusiclight")
+            })
+            put("req_0", JSONObject().apply {
+                put("module", "music.search.SearchCgiService")
+                put("method", "DoSearchForQQMusicLite")
+                put("param", JSONObject().apply {
+                    put("query", keyword)
+                    put("search_type", 0)
+                    put("num_per_page", 8)
+                    put("page_num", 1)
+                    put("grp", 1)
+                })
+            })
+        }
+        val raw = postJson(URL_PRIMARY, payload.toString(), UA_DESKTOP) ?: return emptyList()
+        val body = runCatching {
+            JSONObject(raw).optJSONObject("req_0")?.optJSONObject("data")?.optJSONObject("body")
+        }.getOrNull() ?: return emptyList()
+        val songs = body.optJSONArray("item_song")
+            ?: body.optJSONObject("song")?.optJSONArray("list")
+            ?: return emptyList()
+        return rankSongs(songs, identity, keyword, "musicu")
+    }
+
+    private fun rankSongs(
+        songs: JSONArray,
+        identity: TrackIdentity,
+        keyword: String,
+        endpoint: String,
+    ): List<Pair<String, Long>> {
+        val scored = ArrayList<Triple<String, Long, Double>>()
+        val debugList = ArrayList<String>(songs.length())
+        for (i in 0 until songs.length()) {
+            val item = songs.optJSONObject(i) ?: continue
+            val mid = item.optString("songmid", item.optString("mid", ""))
+            if (mid.isEmpty()) continue
+            val songId = item.optLong("songid", item.optLong("id", 0L))
+            val title = item.optString("songname", item.optString("title", item.optString("name", "")))
+            val artist = readSingers(item)
+            val durationMs = item.optLong("interval", 0L) * 1000L
+            val score = LyricScorer.scoreCandidate(
+                identity.title,
+                identity.artist,
+                identity.durationMs,
+                title,
+                artist,
+                durationMs,
+            )
+            debugList += "\"$title\"/\"$artist\"/${durationMs / 1000}s=${formatScore(score)}"
+            if (score > LyricScorer.MIN_ACCEPT_SCORE) {
+                scored += Triple(mid, songId, score)
+            }
+        }
+        NetworkDiag.d(
+            name,
+            "Search[$endpoint] \"$keyword\" -> accepted=${scored.size}/${songs.length()}: ${debugList.take(4).joinToString(" | ")}",
+        )
+        return scored.sortedByDescending { it.third }.map { it.first to it.second }
+    }
+
+    private fun fetchLyricData(mid: String, songId: Long): JSONObject? {
+        for (url in listOf(URL_PRIMARY, URL_FALLBACK)) {
+            for ((ct, cv, ua) in CLIENT_PROFILES) {
+                val body = JSONObject().apply {
+                    put("comm", JSONObject().apply {
+                        put("ct", ct)
+                        put("cv", cv)
+                        put("uin", "0")
+                    })
+                    put("req_0", JSONObject().apply {
+                        put("module", "music.musichallSong.PlayLyricInfo")
+                        put("method", "GetPlayLyricInfo")
+                        put("param", JSONObject().apply {
+                            put("songMID", mid)
+                            if (songId > 0L) put("songID", songId)
+                            put("musicType", 0)
+                            put("crypt", 1)
+                            put("qrc", 1)
+                            put("trans", 1)
+                            put("roma", 1)
+                        })
+                    })
+                }
+                val raw = postJson(url, body.toString(), ua) ?: continue
+                val root = runCatching { JSONObject(raw) }.getOrNull() ?: continue
+                val req0 = root.optJSONObject("req_0")
+                val code = req0?.optInt("code", 0) ?: root.optInt("code", 0)
+                if (code != 0) continue
+                val data = req0?.optJSONObject("data") ?: root.optJSONObject("data")
+                if (data != null && data.optString("lyric", "").isNotEmpty()) return data
+            }
+        }
+        return null
+    }
+
+    private fun readSingers(item: JSONObject): String {
+        val value = item.opt("singer")
+        if (value is JSONArray) return joinSingerArray(value)
+        item.optJSONArray("singers")?.let { return joinSingerArray(it) }
+        return if (value is String) value else item.optString("singername", "")
+    }
+
+    private fun joinSingerArray(arr: JSONArray): String {
+        val names = ArrayList<String>(arr.length())
+        for (i in 0 until arr.length()) {
+            val name = when (val elem = arr.opt(i)) {
+                is JSONObject -> elem.optString("name", "")
+                is String -> elem
+                else -> ""
+            }
+            if (name.isNotBlank()) names += name
+        }
+        return names.joinToString("/")
+    }
+
+    private fun getText(url: String): String? = runCatching {
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", UA_BROWSER)
+            .header("Referer", "https://y.qq.com/")
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) null else resp.body.readTextBounded()
+        }
+    }.onFailure { NetworkDiag.d(name, "GET failed: ${it.message}") }.getOrNull()
+
+    private fun postJson(url: String, body: String, userAgent: String): String? = runCatching {
+        val req = Request.Builder()
+            .url(url)
+            .post(body.toRequestBody(JSON_MEDIA))
+            .header("User-Agent", userAgent)
+            .header("Referer", "https://y.qq.com/")
+            .build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) null else resp.body.readTextBounded()
+        }
+    }.onFailure { NetworkDiag.d(name, "POST failed: ${it.message}") }.getOrNull()
+
+    private companion object {
+        const val URL_PRIMARY = "https://u.y.qq.com/cgi-bin/musicu.fcg"
+        const val URL_FALLBACK = "https://shu6.y.qq.com/cgi-bin/musicu.fcg"
+        const val UA_DESKTOP = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) QQMusic/18.73"
+        const val UA_MOBILE = "QQMusic/12.0.0.0 (Android)"
+        const val UA_BROWSER = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+        val CLIENT_PROFILES = listOf(
+            Triple("19", "1873", UA_DESKTOP),
+            Triple("11", "120000", UA_MOBILE),
+        )
+        val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+    }
+}
+
+class KuGouLyricProvider(
+    private val client: OkHttpClient = HttpClients.standard,
+) : OnlineLyricProvider {
+    override val name: String = "KuGou"
+    override val catalog: LyricCatalog = LyricCatalog.KUGOU
+    override val supportsWordTimed: Boolean = true
+
+    override fun fetch(identity: TrackIdentity, cache: LyricCacheStore?): LyricOutcome {
+        val hashes = ArrayList<String>()
+        CatalogIds.lyricId(identity, LyricCatalog.KUGOU, CatalogIds::kugouHash)?.let { hashes += it }
+        if (hashes.isEmpty()) {
+            hashes += searchHashes(identity)
+        }
+
+        var lastError: Throwable? = null
+        for (hash in hashes) {
+            val cached = cache?.getText(LyricCacheStore.NS_KUGOU, hash)
+            if (cached != null) {
+                val parsed = tryParseKrc(cached, identity, "kugou:$hash")
+                if (parsed != null) return LyricOutcome.Success(parsed)
+                cache.delete(LyricCacheStore.NS_KUGOU, hash)
+            }
+            val payloads = downloadKrcCandidates(hash, identity)
+            for (payload in payloads) {
+                try {
+                    val doc = tryParseKrc(payload, identity, "kugou:$hash")
+                    if (doc != null) {
+                        cache?.putAsync(LyricCacheStore.NS_KUGOU, hash, payload)
+                        return LyricOutcome.Success(doc)
+                    }
+                } catch (t: Throwable) {
+                    lastError = t
+                }
+            }
+        }
+
+        // Fallback: keyword-only KRC search on krcs.kugou.com when song hash search misses.
+        if (identity.title.isNotBlank()) {
+            val fallbackPayloads = downloadKrcCandidates(hash = null, identity = identity)
+            for (payload in fallbackPayloads) {
+                try {
+                    val doc = tryParseKrc(payload, identity, "kugou:kw")
+                    if (doc != null) return LyricOutcome.Success(doc)
+                } catch (t: Throwable) {
+                    lastError = t
+                }
+            }
+        }
+        return LyricOutcome.TransientFailure(lastError)
+    }
+
+    private fun tryParseKrc(payload: String, identity: TrackIdentity, lyricId: String) =
+        runCatching {
+            val bytes = PayloadBytes.decode(payload)
+            if (bytes.isEmpty()) null
+            else LyricPipeline.parse(
+                LyricRequest(
+                    format = LyricFormat.KRC,
+                    bytes = bytes,
+                    title = identity.title,
+                    artist = identity.artist,
+                    durationMs = identity.durationMs,
+                    lyricId = lyricId,
+                )
+            )?.takeIf { !it.isEmpty }
+        }.getOrNull()
+
+    private fun searchHashes(identity: TrackIdentity): List<String> {
+        if (identity.title.isBlank()) return emptyList()
+        val kw = if (identity.artist.isBlank()) identity.title else "${identity.title} ${identity.artist}"
+        val primary = querySearchHashes(kw, identity)
+        if (primary.isNotEmpty()) return primary
+        if (identity.artist.isNotBlank()) {
+            return querySearchHashes(identity.title, identity)
+        }
+        return emptyList()
+    }
+
+    private fun querySearchHashes(keyword: String, identity: TrackIdentity): List<String> {
+        val url = "https://mobileservice.kugou.com/api/v3/search/song?format=json&page=1&pagesize=8&keyword=" +
+            URLEncoder.encode(keyword, StandardCharsets.UTF_8.name())
+        val raw = getText(url) ?: return emptyList()
+        val info = runCatching { JSONObject(raw).optJSONObject("data")?.optJSONArray("info") }.getOrNull()
+            ?: return emptyList()
+
+        val accepted = ArrayList<Pair<String, Double>>()
+        val debugList = ArrayList<String>(info.length())
+        for (i in 0 until info.length()) {
+            val item = info.optJSONObject(i) ?: continue
+            val hash = CatalogIds.kugouHash(item.optString("hash", "")) ?: continue
+            val candTitle = item.optString("songname", "")
+            val candArtist = item.optString("singername", "")
+            val candDur = item.optLong("duration", 0L) * 1000L
+            val score = LyricScorer.scoreCandidate(
+                identity.title,
+                identity.artist,
+                identity.durationMs,
+                candTitle,
+                candArtist,
+                candDur,
+            )
+            debugList += "\"$candTitle\"/\"$candArtist\"/${candDur / 1000}s=${formatScore(score)}"
+            if (score > LyricScorer.MIN_ACCEPT_SCORE) {
+                accepted += hash to score
+            }
+        }
+        NetworkDiag.d(
+            name,
+            "Search \"$keyword\" -> accepted=${accepted.size}/${info.length()}: ${debugList.take(4).joinToString(" | ")}",
+        )
+        return accepted.sortedByDescending { it.second }.map { it.first }
+    }
+
+    private fun downloadKrcCandidates(hash: String?, identity: TrackIdentity): List<String> {
+        val kwRaw = if (identity.artist.isBlank()) identity.title else "${identity.artist} - ${identity.title}"
+        val encodedKw = URLEncoder.encode(kwRaw, StandardCharsets.UTF_8.name())
+        val hashParam = if (!hash.isNullOrBlank()) "&hash=$hash" else ""
+        val durParam = if (identity.durationMs > 0L) "&duration=${identity.durationMs}" else ""
+        val searchUrl = "https://krcs.kugou.com/search?ver=1&man=yes&client=mobi&keyword=$encodedKw$durParam$hashParam"
+        val searchRaw = getText(searchUrl) ?: return emptyList()
+        val candidates = runCatching { JSONObject(searchRaw).optJSONArray("candidates") }.getOrNull()
+            ?: return emptyList()
+        if (candidates.length() == 0) return emptyList()
+
+        // Prefer word-by-word KRC (krctype == 1) and higher candidate score.
+        val ranked = ArrayList<JSONObject>(candidates.length())
+        for (i in 0 until candidates.length()) {
+            candidates.optJSONObject(i)?.let { ranked += it }
+        }
+        ranked.sortWith(
+            compareByDescending<JSONObject> { it.optInt("krctype", 0) == 1 }
+                .thenByDescending { it.optInt("score", 0) }
+        )
+
+        val payloads = ArrayList<String>(3)
+        for (cand in ranked.take(3)) {
+            val id = cand.optString("id", "")
+            val key = cand.optString("accesskey", "")
+            if (id.isEmpty() || key.isEmpty()) continue
+            val dlUrl = "https://krcs.kugou.com/download?ver=1&client=mobi" +
+                "&id=${URLEncoder.encode(id, StandardCharsets.UTF_8.name())}" +
+                "&accesskey=${URLEncoder.encode(key, StandardCharsets.UTF_8.name())}" +
+                "&fmt=krc&charset=utf8"
+            val dlRaw = getText(dlUrl) ?: continue
+            val content = runCatching { JSONObject(dlRaw).optString("content", "").ifBlank { null } }.getOrNull()
+            if (content != null) payloads += content
+        }
+        return payloads
+    }
+
+    private fun getText(url: String): String? = runCatching {
+        val req = Request.Builder().url(url).header("User-Agent", "KuGou2012-7093-Android601").build()
+        client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) null else resp.body.readTextBounded()
+        }
+    }.onFailure { NetworkDiag.d(name, "GET failed: ${it.message}") }.getOrNull()
 }
 
 class NeteaseLyricProvider(
@@ -99,6 +543,7 @@ class NeteaseLyricProvider(
 ) : OnlineLyricProvider {
     override val name: String = "Netease"
     override val catalog: LyricCatalog = LyricCatalog.NETEASE
+    override val supportsWordTimed: Boolean = false
 
     override fun fetch(identity: TrackIdentity, cache: LyricCacheStore?): LyricOutcome {
         val directId = CatalogIds.lyricId(identity, LyricCatalog.NETEASE, CatalogIds::neteaseSongId)
@@ -177,18 +622,30 @@ class NeteaseLyricProvider(
     private fun searchRankedSongIds(identity: TrackIdentity): List<Long> {
         if (identity.title.isBlank()) return emptyList()
         val kw = if (identity.artist.isBlank()) identity.title else "${identity.title} ${identity.artist}"
-        val encoded = URLEncoder.encode(kw, StandardCharsets.UTF_8.name())
-        val json = getJson("$URL_SEARCH?s=$encoded&type=1&limit=8") ?: return emptyList()
+        val primary = querySearch(URL_SEARCH, kw, identity)
+        if (primary.isNotEmpty()) return primary
+        val cloud = querySearch(URL_CLOUDSEARCH, kw, identity)
+        if (cloud.isNotEmpty()) return cloud
+        if (identity.artist.isNotBlank()) {
+            return querySearch(URL_CLOUDSEARCH, identity.title, identity)
+        }
+        return emptyList()
+    }
+
+    private fun querySearch(baseUrl: String, keyword: String, identity: TrackIdentity): List<Long> {
+        val encoded = URLEncoder.encode(keyword, StandardCharsets.UTF_8.name())
+        val json = getJson("$baseUrl?s=$encoded&type=1&limit=8") ?: return emptyList()
         val songs = json.optJSONObject("result")?.optJSONArray("songs") ?: return emptyList()
 
         val scored = ArrayList<Pair<Long, Double>>()
+        val debugList = ArrayList<String>(songs.length())
         for (i in 0 until songs.length()) {
             val song = songs.optJSONObject(i) ?: continue
             val id = song.optLong("id", 0L)
             if (id <= 0L) continue
             val candTitle = song.optString("name", "")
-            val candArtist = joinArtists(song.optJSONArray("artists"))
-            val candDur = song.optLong("duration", 0L)
+            val candArtist = joinArtists(song.optJSONArray("artists") ?: song.optJSONArray("ar"))
+            val candDur = song.optLong("duration", song.optLong("dt", 0L))
             val score = LyricScorer.scoreCandidate(
                 identity.title,
                 identity.artist,
@@ -197,10 +654,15 @@ class NeteaseLyricProvider(
                 candArtist,
                 candDur,
             )
+            debugList += "\"$candTitle\"/\"$candArtist\"/${candDur / 1000}s=${formatScore(score)}"
             if (score > LyricScorer.MIN_ACCEPT_SCORE) {
                 scored += id to score
             }
         }
+        NetworkDiag.d(
+            name,
+            "Search \"$keyword\" -> accepted=${scored.size}/${songs.length()}: ${debugList.take(4).joinToString(" | ")}",
+        )
         return scored.sortedByDescending { it.second }.map { it.first }
     }
 
@@ -246,281 +708,9 @@ class NeteaseLyricProvider(
         const val URL_V1 = "https://interface3.music.163.com/api/song/lyric/v1"
         const val URL_LEGACY = "https://music.163.com/api/song/lyric"
         const val URL_SEARCH = "https://music.163.com/api/search/get"
-        const val USER_AGENT = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36"
+        const val URL_CLOUDSEARCH = "https://music.163.com/api/cloudsearch/pc"
+        const val USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36"
         val FORM_MEDIA = "application/x-www-form-urlencoded; charset=utf-8".toMediaType()
-    }
-}
-
-class KuGouLyricProvider(
-    private val client: OkHttpClient = HttpClients.standard,
-) : OnlineLyricProvider {
-    override val name: String = "KuGou"
-    override val catalog: LyricCatalog = LyricCatalog.KUGOU
-
-    override fun fetch(identity: TrackIdentity, cache: LyricCacheStore?): LyricOutcome {
-        val hashes = ArrayList<String>()
-        CatalogIds.lyricId(identity, LyricCatalog.KUGOU, CatalogIds::kugouHash)?.let { hashes += it }
-        if (hashes.isEmpty()) {
-            hashes += searchHashes(identity)
-        }
-        if (hashes.isEmpty()) return LyricOutcome.TransientFailure(null)
-
-        var lastError: Throwable? = null
-        for (hash in hashes) {
-            val cached = cache?.getText(LyricCacheStore.NS_KUGOU, hash)
-            try {
-                val payload = cached ?: downloadKrc(hash, identity.durationMs) ?: continue
-                val bytes = PayloadBytes.decode(payload)
-                if (bytes.isEmpty()) continue
-                val doc = LyricPipeline.parse(
-                    LyricRequest(
-                        format = LyricFormat.KRC,
-                        bytes = bytes,
-                        title = identity.title,
-                        artist = identity.artist,
-                        durationMs = identity.durationMs,
-                        lyricId = "kugou:$hash",
-                    )
-                )
-                if (doc != null && !doc.isEmpty) {
-                    if (cached == null) cache?.putAsync(LyricCacheStore.NS_KUGOU, hash, payload)
-                    return LyricOutcome.Success(doc)
-                }
-            } catch (t: Throwable) {
-                lastError = t
-                if (cached != null) cache.delete(LyricCacheStore.NS_KUGOU, hash)
-            }
-        }
-        return LyricOutcome.TransientFailure(lastError)
-    }
-
-    private fun searchHashes(identity: TrackIdentity): List<String> {
-        if (identity.title.isBlank()) return emptyList()
-        val kw = if (identity.artist.isBlank()) identity.title else "${identity.title} ${identity.artist}"
-        val url = "https://mobileservice.kugou.com/api/v3/search/song?format=json&page=1&pagesize=6&keyword=" +
-            URLEncoder.encode(kw, StandardCharsets.UTF_8.name())
-        val raw = getText(url) ?: return emptyList()
-        val info = runCatching { JSONObject(raw).optJSONObject("data")?.optJSONArray("info") }.getOrNull()
-            ?: return emptyList()
-
-        val accepted = ArrayList<Pair<String, Double>>()
-        for (i in 0 until info.length()) {
-            val item = info.optJSONObject(i) ?: continue
-            val hash = CatalogIds.kugouHash(item.optString("hash", "")) ?: continue
-            val score = LyricScorer.scoreCandidate(
-                identity.title,
-                identity.artist,
-                identity.durationMs,
-                item.optString("songname", ""),
-                item.optString("singername", ""),
-                item.optLong("duration", 0L) * 1000L,
-            )
-            if (score > LyricScorer.MIN_ACCEPT_SCORE) {
-                accepted += hash to score
-            }
-        }
-        return accepted.sortedByDescending { it.second }.map { it.first }
-    }
-
-    private fun downloadKrc(hash: String, durationMs: Long): String? {
-        val searchRaw = getText("https://krcs.kugou.com/search?ver=1&man=yes&client=mobi&keyword=&duration=$durationMs&hash=$hash")
-            ?: return null
-        val first = runCatching { JSONObject(searchRaw).optJSONArray("candidates")?.optJSONObject(0) }.getOrNull()
-            ?: return null
-        val id = first.optString("id", "")
-        val key = first.optString("accesskey", "")
-        if (id.isEmpty() || key.isEmpty()) return null
-        val dlUrl = "https://krcs.kugou.com/download?ver=1&client=mobi" +
-            "&id=${URLEncoder.encode(id, StandardCharsets.UTF_8.name())}" +
-            "&accesskey=${URLEncoder.encode(key, StandardCharsets.UTF_8.name())}" +
-            "&fmt=krc&charset=utf8"
-        val dlRaw = getText(dlUrl) ?: return null
-        return runCatching { JSONObject(dlRaw).optString("content", "").ifBlank { null } }.getOrNull()
-    }
-
-    private fun getText(url: String): String? = runCatching {
-        val req = Request.Builder().url(url).header("User-Agent", "KuGou2012-7093-Android601").build()
-        client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) null else resp.body.readTextBounded()
-        }
-    }.getOrNull()
-}
-
-class QqLyricProvider(
-    private val client: OkHttpClient = HttpClients.standard,
-) : OnlineLyricProvider {
-    override val name: String = "QQMusic"
-    override val catalog: LyricCatalog = LyricCatalog.QQ
-
-    override fun fetch(identity: TrackIdentity, cache: LyricCacheStore?): LyricOutcome {
-        val directMid = CatalogIds.lyricId(identity, LyricCatalog.QQ, CatalogIds::qqMid)
-        val candidates = if (directMid != null) {
-            listOf(directMid to 0L)
-        } else {
-            searchCandidates(identity)
-        }
-        if (candidates.isEmpty()) return LyricOutcome.TransientFailure(null)
-
-        var lastError: Throwable? = null
-        for ((mid, songId) in candidates) {
-            val cached = cache?.getText(LyricCacheStore.NS_QQ, mid)
-            try {
-                val data = cached?.let { JSONObject(it) } ?: fetchLyricData(mid, songId) ?: continue
-                val lyricRaw = data.optString("lyric", "")
-                if (lyricRaw.isEmpty()) continue
-                val mainText = decryptField(lyricRaw) ?: continue
-                val transText = runCatching { decryptField(data.optString("trans", "")) }.getOrNull()
-                val romaText = runCatching { decryptField(data.optString("roma", "")) }.getOrNull()
-
-                val doc = LyricPipeline.parse(
-                    LyricRequest(
-                        format = LyricFormat.QRC,
-                        text = mainText,
-                        translationText = transText,
-                        phoneticText = romaText,
-                        title = identity.title,
-                        artist = identity.artist,
-                        durationMs = identity.durationMs,
-                        lyricId = "qq:$mid",
-                    )
-                )
-                if (doc != null && !doc.isEmpty) {
-                    if (cached == null) cache?.putAsync(LyricCacheStore.NS_QQ, mid, data.toString())
-                    return LyricOutcome.Success(doc)
-                }
-            } catch (t: Throwable) {
-                lastError = t
-                if (cached != null) cache.delete(LyricCacheStore.NS_QQ, mid)
-            }
-        }
-        return LyricOutcome.TransientFailure(lastError)
-    }
-
-    private fun decryptField(raw: String): String? {
-        if (raw.isEmpty()) return null
-        val bytes = PayloadBytes.decode(raw)
-        if (bytes.isEmpty()) return null
-        return QrcCipher.decrypt(bytes)
-    }
-
-    private fun searchCandidates(identity: TrackIdentity): List<Pair<String, Long>> {
-        if (identity.title.isBlank()) return emptyList()
-        val kw = if (identity.artist.isBlank()) identity.title else "${identity.title} ${identity.artist}"
-        val payload = JSONObject().apply {
-            put("comm", JSONObject().apply {
-                put("ct", "11")
-                put("cv", "1003006")
-                put("v", "1003006")
-                put("tmeAppID", "qqmusiclight")
-            })
-            put("req_0", JSONObject().apply {
-                put("module", "music.search.SearchCgiService")
-                put("method", "DoSearchForQQMusicLite")
-                put("param", JSONObject().apply {
-                    put("query", kw)
-                    put("search_type", 0)
-                    put("num_per_page", 6)
-                    put("page_num", 1)
-                    put("grp", 1)
-                })
-            })
-        }
-        val raw = postJson(URL_PRIMARY, payload.toString()) ?: return emptyList()
-        val body = runCatching {
-            JSONObject(raw).optJSONObject("req_0")?.optJSONObject("data")?.optJSONObject("body")
-        }.getOrNull() ?: return emptyList()
-
-        val songs = body.optJSONArray("item_song")
-            ?: body.optJSONObject("song")?.optJSONArray("list")
-            ?: return emptyList()
-
-        val scored = ArrayList<Triple<String, Long, Double>>()
-        for (i in 0 until songs.length()) {
-            val item = songs.optJSONObject(i) ?: continue
-            val mid = item.optString("mid", item.optString("songmid", ""))
-            if (mid.isEmpty()) continue
-            val songId = item.optLong("id", item.optLong("songid", 0L))
-            val title = item.optString("title", item.optString("songname", ""))
-            val artist = readSingers(item)
-            val durationMs = item.optLong("interval", 0L) * 1000L
-            val score = LyricScorer.scoreCandidate(
-                identity.title,
-                identity.artist,
-                identity.durationMs,
-                title,
-                artist,
-                durationMs,
-            )
-            if (score > LyricScorer.MIN_ACCEPT_SCORE) {
-                scored += Triple(mid, songId, score)
-            }
-        }
-        return scored.sortedByDescending { it.third }.map { it.first to it.second }
-    }
-
-    private fun fetchLyricData(mid: String, songId: Long): JSONObject? {
-        val body = JSONObject().apply {
-            put("comm", JSONObject().apply {
-                put("ct", "19")
-                put("cv", "1873")
-                put("uin", "0")
-            })
-            put("req_0", JSONObject().apply {
-                put("module", "music.musichallSong.PlayLyricInfo")
-                put("method", "GetPlayLyricInfo")
-                put("param", JSONObject().apply {
-                    put("songMID", mid)
-                    if (songId > 0L) put("songID", songId)
-                    put("musicType", 0)
-                    put("crypt", 1)
-                    put("qrc", 1)
-                    put("trans", 1)
-                    put("roma", 1)
-                })
-            })
-        }
-        val raw = postJson(URL_PRIMARY, body.toString()) ?: return null
-        val root = runCatching { JSONObject(raw) }.getOrNull() ?: return null
-        val req0 = root.optJSONObject("req_0")
-        val code = req0?.optInt("code", 0) ?: root.optInt("code", 0)
-        if (code != 0) return null
-        return req0?.optJSONObject("data") ?: root.optJSONObject("data")
-    }
-
-    private fun readSingers(item: JSONObject): String {
-        val value = item.opt("singer")
-        if (value is JSONArray) return joinSingerArray(value)
-        item.optJSONArray("singers")?.let { return joinSingerArray(it) }
-        return if (value is String) value else item.optString("singername", "")
-    }
-
-    private fun joinSingerArray(arr: JSONArray): String {
-        val names = ArrayList<String>(arr.length())
-        for (i in 0 until arr.length()) {
-            val name = when (val elem = arr.opt(i)) {
-                is JSONObject -> elem.optString("name", "")
-                is String -> elem
-                else -> ""
-            }
-            if (name.isNotBlank()) names += name
-        }
-        return names.joinToString("/")
-    }
-
-    private fun postJson(url: String, body: String): String? = runCatching {
-        val req = Request.Builder()
-            .url(url)
-            .post(body.toRequestBody(JSON_MEDIA))
-            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) QQMusic/18.73")
-            .build()
-        client.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) null else resp.body.readTextBounded()
-        }
-    }.getOrNull()
-
-    private companion object {
-        const val URL_PRIMARY = "https://u.y.qq.com/cgi-bin/musicu.fcg"
-        val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
     }
 }
 
@@ -529,6 +719,7 @@ class LrcLibLyricProvider(
 ) : OnlineLyricProvider {
     override val name: String = "LRCLIB"
     override val catalog: LyricCatalog = LyricCatalog.LRCLIB
+    override val supportsWordTimed: Boolean = false
 
     override fun fetch(identity: TrackIdentity, cache: LyricCacheStore?): LyricOutcome {
         if (identity.title.isBlank()) return LyricOutcome.Unsupported("lrclib: blank title")
@@ -621,3 +812,5 @@ class LrcLibLyricProvider(
         return LyricOutcome.TransientFailure(null)
     }
 }
+
+private fun formatScore(score: Double): String = String.format(Locale.US, "%.1f", score)

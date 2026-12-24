@@ -133,12 +133,19 @@ class ProgressiveCaptureController(
                 val targetSamples = (windowMilestonesMs[nextStage] * sampleRate) / 1000L
                 if (accumulatedAfterGate >= targetSamples) {
                     val pcmSnapshot = ring.snapshotLatest(targetSamples.toInt())
+                    val actualWindowMs = (pcmSnapshot.size.toLong() * 1000L) / sampleRate
+                    val liveEndPosMs = playbackPositionProvider()
+                    val refinedStartPosMs = if (liveEndPosMs >= actualWindowMs && liveEndPosMs > windowStartPosMs) {
+                        (liveEndPosMs - actualWindowMs).coerceAtLeast(0L)
+                    } else {
+                        windowStartPosMs.coerceAtLeast(0L)
+                    }
                     val window = CaptureWindow(
                         epoch = epoch,
                         stageIndex = nextStage,
                         pcmMono = pcmSnapshot,
                         sampleRate = sampleRate,
-                        windowStartPlaybackPosMs = windowStartPosMs,
+                        windowStartPlaybackPosMs = refinedStartPosMs,
                         captureWallMs = wallClockMs(),
                     )
                     nextStage++

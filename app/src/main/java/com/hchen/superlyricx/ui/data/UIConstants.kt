@@ -4,6 +4,7 @@ import androidx.compose.foundation.pager.PagerState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.unit.dp
 import com.hchen.superlyricx.ui.viewmodel.MainViewModel
+import top.yukonga.miuix.kmp.blur.Backdrop
 
 object UIConstants {
     const val HOME_PAGE_INDEX = 0
@@ -25,3 +26,4 @@ object UIConstants {
 val LocalViewModel = compositionLocalOf<MainViewModel> { error("MainViewModel not provided") }
 val LocalPagerState = compositionLocalOf<PagerState> { error("PagerState not provided") }
 val LocalHandlePagerChange = compositionLocalOf<(Boolean, Int) -> Unit> { error("PagerChange handler not provided") }
+val LocalGlassBackdrop = compositionLocalOf<Backdrop?> { null }

@@ -151,7 +151,7 @@ public final class LyricRuntime {
             lyricFetcher,
             recognizer,
             new com.hchen.superlyricx.audio.ProgressiveCaptureController(),
-            SystemAudioCapturer.INSTANCE::openForUid,
+            uid -> SystemAudioCapturer.INSTANCE.openForUid(uid, mContext),
             () -> mSettingsSupplier.get(),
             new UniversalLyricEngine.Callback() {
                 @Override
@@ -187,6 +187,11 @@ public final class LyricRuntime {
                 }
 
                 @Override
+                public void onEngineTrackChanged(@NonNull String packageName) {
+                    clearEngineLyricOnTrackSwitch(packageName);
+                }
+
+                @Override
                 public void onEngineLyricResolved(@NonNull String packageName, @NonNull LyricDoc doc,
                                                   long offsetMs, @NonNull EngineLyricSource source) {
                     publishEngineLyric(packageName, doc, offsetMs);
@@ -194,11 +199,7 @@ public final class LyricRuntime {
 
                 @Override
                 public void onEngineOffsetCalibrated(@NonNull String packageName, long offsetMs) {
-                    synchronized (mLock) {
-                        if (TextUtils.equals(mActivePublisher, packageName) && !isNativePublisher(packageName)) {
-                            mTracker.setOffsetMs(offsetMs);
-                        }
-                    }
+                    applyEngineOffset(packageName, offsetMs);
                 }
 
                 @Override
@@ -485,6 +486,59 @@ public final class LyricRuntime {
 
     // ---- Universal Engine publish path ----
 
+    void clearEngineLyricOnTrackSwitch(@NonNull String packageName) {
+        if (isNativePublisher(packageName)) return;
+        byte[] stopFrame = null;
+        boolean notifyCleared = false;
+        synchronized (mLock) {
+            Session session = mSessions.get(packageName);
+            if (session == null || session.nativePublished || session.lyric == null) return;
+            String oldId = session.lyric.getId();
+            session.lyric = null;
+            session.fullLyric = false;
+            session.positionMs = 0L;
+            if (TextUtils.equals(mActivePublisher, packageName)) {
+                mTracker.stop();
+                mTracker.setLyrics(null);
+                stopFrame = encode(Frame.stop(new Stop(oldId, StopReason.CLEARED, packageName)));
+                if (stopFrame != null) mLastStopFrame = stopFrame;
+                notifyCleared = true;
+            }
+        }
+        if (notifyCleared) {
+            SlxLog.d(TAG, "Cleared stale lyric on track switch: pkg=" + packageName);
+            SuperLyricData empty = new SuperLyricData();
+            notifyReceiver(packageName, "onStop", cap -> empty,
+                (receiver, publisher, payload) -> receiver.onStop(publisher, payload));
+            notifyFrames(packageName, stopFrame);
+        }
+    }
+
+    void applyEngineOffset(@NonNull String packageName, long offsetMs) {
+        Lyric lyric = null;
+        int index = -1;
+        long position = 0L;
+        byte[] stateFrame = null;
+        synchronized (mLock) {
+            if (!TextUtils.equals(mActivePublisher, packageName) || isNativePublisher(packageName)) return;
+            Session session = mSessions.get(packageName);
+            if (session == null || !session.fullLyric || session.lyric == null) return;
+            mTracker.setOffsetMs(offsetMs);
+            lyric = session.lyric;
+            position = Math.max(0L, mTracker.positionNow());
+            index = lyric.indexAt(position);
+            session.positionMs = position;
+            stateFrame = encode(Frame.state(buildStateLocked(session, index, position), packageName));
+        }
+        SlxLog.i(TAG, "Applied calibrated offset: pkg=" + packageName + " offsetMs=" + offsetMs
+            + " pos=" + position + " index=" + index);
+        if (lyric != null) {
+            mLastStopFrame = null;
+            notifyLegacyLyric(packageName, lyric, index, position, true);
+            notifyFrames(packageName, stateFrame);
+        }
+    }
+
     void publishEngineLyric(@NonNull String packageName, @NonNull LyricDoc doc, long offsetMs) {
         if (isNativePublisher(packageName)) return;
         Lyric converted = LyricSanitizer.sanitizeLyric(LyricDocAdapter.toLyric(doc));
@@ -494,6 +548,7 @@ public final class LyricRuntime {
         mGenerations.putIfAbsent(packageName, mGenerationSeq.incrementAndGet());
 
         boolean shouldBroadcast;
+        boolean syncPlayState = false;
         byte[] fullFrame;
         long position;
         int index;
@@ -514,6 +569,7 @@ public final class LyricRuntime {
                     && session.playbackState.getState() != PlaybackState.STATE_NONE) {
                     mTracker.onPlaybackStateChanged(session.playbackState);
                 }
+                syncPlayState = mPlayStateListener != null;
             }
             position = Math.max(0L, mTracker.positionNow());
             index = converted.indexAt(position);
@@ -521,10 +577,23 @@ public final class LyricRuntime {
             fullFrame = encode(Frame.full(converted, buildStateLocked(session, index, position), packageName));
         }
 
-        if (!shouldBroadcast) return;
+        if (!shouldBroadcast) {
+            SlxLog.d(TAG, "publishEngineLyric cached (inactive): pkg=" + packageName
+                + " active=" + mActivePublisher);
+            return;
+        }
+        boolean wordTimed = converted.getLines().stream()
+            .anyMatch(l -> l.getWords() != null && !l.getWords().isEmpty());
+        SlxLog.i(TAG, "Published engine lyric: pkg=" + packageName
+            + " title=\"" + converted.getTitle() + "\" lines=" + converted.getLineCount()
+            + " wordTimed=" + wordTimed + " pos=" + position + "ms index=" + index
+            + " offsetMs=" + offsetMs);
         mLastStopFrame = null;
         notifyLegacyLyric(packageName, converted, index, position, true);
         notifyFrames(packageName, fullFrame);
+        if (syncPlayState && mPlayStateListener != null) {
+            mPlayStateListener.syncCurrentStateForPackage(packageName);
+        }
     }
 
     // ---- System MediaSession & Notification ingestion ----
@@ -581,11 +650,17 @@ public final class LyricRuntime {
             notif != null ? notif.subText : null,
             SystemClock.elapsedRealtime()
         );
+        SlxLog.d(TAG, "Metadata: pkg=" + packageName + " title=\"" + title
+            + "\" artist=\"" + artist + "\" dur=" + duration + "ms pos=" + positionMs + "ms");
         mUniversalEngine.onMediaSnapshot(snap);
     }
 
     public void onSystemPlaybackStateChanged(@NonNull String packageName, @NonNull PlaybackState state) {
         if (packageName.isEmpty() || isSystemPlayStateListenerDisabled(packageName)) return;
+
+        SlxLog.d(TAG, "PlaybackState: pkg=" + packageName + " state=" + state.getState()
+            + " pos=" + state.getPosition() + "ms speed=" + state.getPlaybackSpeed()
+            + " updated=" + state.getLastPositionUpdateTime());
 
         boolean notifyLyric = false;
         Lyric lyricToNotify = null;
