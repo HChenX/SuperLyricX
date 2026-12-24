@@ -70,7 +70,11 @@ class UniversalLyricEngine @JvmOverloads constructor(
 
     private val cleaner = MetadataWindowCleaner()
     private val offsetSmoother = OffsetSmoother()
-    private val epochSeq = AtomicLong(0L)
+    // trackEpoch advances only on track switch / session clear / native publisher takeover;
+    // captureEpoch also advances on pause/stop so AudioRecord releases immediately without
+    // discarding an in-flight online metadata lyric fetch during transient track-switch pauses.
+    private val trackEpochSeq = AtomicLong(0L)
+    private val captureEpochSeq = AtomicLong(0L)
 
     @Volatile
     private var activeCalibrationController: ProgressiveCaptureController? = null
@@ -89,15 +93,17 @@ class UniversalLyricEngine @JvmOverloads constructor(
 
     fun currentStatus(): EngineStatusSnapshot = currentStatus
 
-    private fun cancelAllCaptures(nextEpoch: Long) {
-        captureController.cancel(nextEpoch)
-        activeCalibrationController?.cancel(nextEpoch)
+    private fun cancelAllCaptures(): Long {
+        val nextCaptureEpoch = captureEpochSeq.incrementAndGet()
+        captureController.cancel(nextCaptureEpoch)
+        activeCalibrationController?.cancel(nextCaptureEpoch)
         activeCalibrationController = null
+        return nextCaptureEpoch
     }
 
     fun onNativePublisherActive(packageName: String, title: String, artist: String) {
-        val nextEpoch = epochSeq.incrementAndGet()
-        cancelAllCaptures(nextEpoch)
+        trackEpochSeq.incrementAndGet()
+        cancelAllCaptures()
         activePackage = packageName
         lastMatchedIdentity = null
         lastMatchedDoc = null
@@ -118,16 +124,18 @@ class UniversalLyricEngine @JvmOverloads constructor(
 
     fun onPlaybackPausedOrStopped(packageName: String) {
         if (activePackage == packageName) {
-            val nextEpoch = epochSeq.incrementAndGet()
-            cancelAllCaptures(nextEpoch)
+            // Release audio capture immediately on pause/stop, but keep trackEpoch intact
+            // so in-flight metadata lyric fetches (often interleaved with transient PAUSED
+            // frames on track transitions) still complete and publish.
+            cancelAllCaptures()
         }
     }
 
     fun onSessionCleared(packageName: String) {
         cleaner.reset(packageName)
         if (activePackage == packageName) {
-            val nextEpoch = epochSeq.incrementAndGet()
-            cancelAllCaptures(nextEpoch)
+            trackEpochSeq.incrementAndGet()
+            cancelAllCaptures()
             activePackage = ""
             lastMatchedIdentity = null
             lastMatchedDoc = null
@@ -146,8 +154,8 @@ class UniversalLyricEngine @JvmOverloads constructor(
         val cleaned = cleaner.onSnapshot(snapshot)
         val switchedPackage = activePackage != pkg
         if (switchedPackage || cleaned.trackChanged) {
-            val epoch = epochSeq.incrementAndGet()
-            cancelAllCaptures(epoch)
+            val trackEpoch = trackEpochSeq.incrementAndGet()
+            cancelAllCaptures()
             activePackage = pkg
             lastMatchedIdentity = null
             lastMatchedDoc = null
@@ -158,20 +166,20 @@ class UniversalLyricEngine @JvmOverloads constructor(
                 "Track switched: pkg=$pkg title=\"${cleaned.title}\" artist=\"${cleaned.artist}\"" +
                     " dur=${cleaned.durationMs}ms conf=${cleaned.confidence} polluted=${cleaned.pollutionDetected}",
             )
-            triggerResolution(epoch, cleaned, snapshot.artHash)
+            triggerResolution(trackEpoch, cleaned, snapshot.artHash)
             return
         }
 
         // Same track, but pollution was just detected on a later frame -> upgrade to audio fingerprinting.
         if (cleaned.pollutionDetected && !currentStatus.pollutionDetected) {
-            val epoch = epochSeq.incrementAndGet()
-            cancelAllCaptures(epoch)
+            val trackEpoch = trackEpochSeq.incrementAndGet()
+            cancelAllCaptures()
             SlxLog.i(SlxLog.DIAG_TAG, "Bluetooth lyric pollution detected for $pkg; launching audio recognition")
-            triggerAudioRecognition(epoch, cleaned, snapshot.artHash, existingDoc = lastMatchedDoc)
+            triggerAudioRecognition(trackEpoch, cleaned, snapshot.artHash, existingDoc = lastMatchedDoc)
         }
     }
 
-    private fun triggerResolution(epoch: Long, cleaned: CleanedMetadata, artHash: Long) {
+    private fun triggerResolution(trackEpoch: Long, cleaned: CleanedMetadata, artHash: Long) {
         val pkg = cleaned.packageName
         if (cleaned.confidence == MetadataConfidence.HIGH && !cleaned.pollutionDetected) {
             publishStatus(
@@ -188,10 +196,19 @@ class UniversalLyricEngine @JvmOverloads constructor(
             )
 
             executor.execute {
-                if (epochSeq.get() != epoch || callback.isNativePublisher(pkg)) return@execute
-                when (val outcome = lyricFetcher.fetch(cleaned.identity) { epochSeq.get() != epoch }) {
+                if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg)) return@execute
+                val outcome = try {
+                    lyricFetcher.fetch(cleaned.identity) { trackEpochSeq.get() != trackEpoch }
+                } catch (t: Throwable) {
+                    SlxLog.e(SlxLog.DIAG_TAG, "Unexpected error during lyric fetch for \"${cleaned.title}\"", t)
+                    LyricOutcome.TransientFailure(t)
+                }
+                if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg)) {
+                    SlxLog.d(SlxLog.DIAG_TAG, "Discarding stale fetch outcome for \"${cleaned.title}\" (trackEpoch=$trackEpoch)")
+                    return@execute
+                }
+                when (outcome) {
                     is LyricOutcome.Success -> {
-                        if (epochSeq.get() != epoch || callback.isNativePublisher(pkg)) return@execute
                         lastMatchedIdentity = cleaned.identity
                         lastMatchedDoc = outcome.doc
                         callback.onEngineLyricResolved(pkg, outcome.doc, 0L, EngineLyricSource.METADATA_ONLINE)
@@ -209,12 +226,11 @@ class UniversalLyricEngine @JvmOverloads constructor(
                         )
                         // Background offset calibration: prefers millisecond fingerprint offset, falls back to vocal-band envelope.
                         if (settingsProvider().offsetCalibrationEnabled && settingsProvider().privilegedCaptureEnabled) {
-                            scheduleOffsetCalibration(epoch, pkg, cleaned, outcome.doc)
+                            scheduleOffsetCalibration(trackEpoch, pkg, cleaned, outcome.doc)
                         }
                     }
 
                     is LyricOutcome.NoLyrics -> {
-                        if (epochSeq.get() != epoch || callback.isNativePublisher(pkg)) return@execute
                         val pureDoc = PureMusicDoc.create(
                             title = cleaned.title,
                             artist = cleaned.artist,
@@ -240,10 +256,9 @@ class UniversalLyricEngine @JvmOverloads constructor(
 
                     is LyricOutcome.TransientFailure, is LyricOutcome.Unsupported -> {
                         // Never fabricate instrumental placeholder; fall back to audio fingerprinting if enabled.
-                        if (epochSeq.get() != epoch || callback.isNativePublisher(pkg)) return@execute
                         val settings = settingsProvider()
                         if (settings.privilegedCaptureEnabled && settings.recognitionMode != RecognitionEngineMode.OFF) {
-                            triggerAudioRecognition(epoch, cleaned, artHash, existingDoc = null)
+                            triggerAudioRecognition(trackEpoch, cleaned, artHash, existingDoc = null)
                         } else {
                             publishStatus(
                                 EngineStatusSnapshot(
@@ -262,12 +277,12 @@ class UniversalLyricEngine @JvmOverloads constructor(
                 }
             }
         } else {
-            triggerAudioRecognition(epoch, cleaned, artHash, existingDoc = null)
+            triggerAudioRecognition(trackEpoch, cleaned, artHash, existingDoc = null)
         }
     }
 
     private fun triggerAudioRecognition(
-        epoch: Long,
+        trackEpoch: Long,
         cleaned: CleanedMetadata,
         artHash: Long,
         existingDoc: LyricDoc?,
@@ -278,9 +293,9 @@ class UniversalLyricEngine @JvmOverloads constructor(
             // Smooth fallback to restored metadata when recognition is disabled
             if (existingDoc == null && cleaned.title.isNotBlank()) {
                 executor.execute {
-                    if (epochSeq.get() != epoch || callback.isNativePublisher(pkg)) return@execute
-                    val outcome = lyricFetcher.fetch(cleaned.identity) { epochSeq.get() != epoch }
-                    if (outcome is LyricOutcome.Success && epochSeq.get() == epoch && !callback.isNativePublisher(pkg)) {
+                    if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg)) return@execute
+                    val outcome = lyricFetcher.fetch(cleaned.identity) { trackEpochSeq.get() != trackEpoch }
+                    if (outcome is LyricOutcome.Success && trackEpochSeq.get() == trackEpoch && !callback.isNativePublisher(pkg)) {
                         lastMatchedDoc = outcome.doc
                         callback.onEngineLyricResolved(pkg, outcome.doc, 0L, EngineLyricSource.METADATA_ONLINE)
                     }
@@ -303,7 +318,8 @@ class UniversalLyricEngine @JvmOverloads constructor(
         )
 
         audioExecutor.execute {
-            if (epochSeq.get() != epoch || callback.isNativePublisher(pkg) || !callback.isPlaying(pkg)) return@execute
+            if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg) || !callback.isPlaying(pkg)) return@execute
+            val captureEpoch = captureEpochSeq.incrementAndGet()
             val uid = callback.uidForPackage(pkg)
             val source = audioSourceFactory(uid)
             if (source == null) {
@@ -328,11 +344,13 @@ class UniversalLyricEngine @JvmOverloads constructor(
             var matchedPcm: FloatArray? = null
 
             captureController.capture(
-                epoch = epoch,
+                epoch = captureEpoch,
                 source = source,
                 playbackPositionProvider = { callback.currentPlaybackPositionMs(pkg) },
             ) { window ->
-                if (epochSeq.get() != epoch || callback.isNativePublisher(pkg)) return@capture true
+                if (trackEpochSeq.get() != trackEpoch || captureEpochSeq.get() != captureEpoch || callback.isNativePublisher(pkg)) {
+                    return@capture true
+                }
                 val bundle = AudioFingerprintEngine.extract(
                     pcmMono = window.pcmMono,
                     sampleRate = window.sampleRate,
@@ -349,7 +367,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
                     cacheKey = cacheKey,
                 )
                 val res = recognitionOrchestrator.recognize(settings.recognitionMode, req) {
-                    epochSeq.get() != epoch
+                    trackEpochSeq.get() != trackEpoch || captureEpochSeq.get() != captureEpoch
                 }
                 if (res != null) {
                     matched = res
@@ -361,7 +379,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
                 }
             }
 
-            if (epochSeq.get() != epoch || callback.isNativePublisher(pkg)) return@execute
+            if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg)) return@execute
             val rec = matched
             if (rec == null) {
                 // Keep any existing high-scoring result; never fake PureMusicDoc on miss/timeout.
@@ -397,9 +415,9 @@ class UniversalLyricEngine @JvmOverloads constructor(
                 else -> EngineLyricSource.METADATA_ONLINE
             }
 
-            when (val outcome = lyricFetcher.fetch(recognizedIdentity) { epochSeq.get() != epoch }) {
+            when (val outcome = lyricFetcher.fetch(recognizedIdentity) { trackEpochSeq.get() != trackEpoch }) {
                 is LyricOutcome.Success -> {
-                    if (epochSeq.get() != epoch || callback.isNativePublisher(pkg)) return@execute
+                    if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg)) return@execute
                     // If recognition didn't supply matchOffsetMs, try lightweight vocal-band envelope fallback
                     val pcm = matchedPcm
                     if (settings.offsetCalibrationEnabled && rec.matchOffsetMs == null && pcm != null) {
@@ -432,7 +450,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
                 }
 
                 is LyricOutcome.NoLyrics -> {
-                    if (epochSeq.get() != epoch || callback.isNativePublisher(pkg)) return@execute
+                    if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg)) return@execute
                     val pure = PureMusicDoc.create(
                         title = rec.title,
                         artist = rec.artist,
@@ -457,7 +475,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
                 }
 
                 is LyricOutcome.TransientFailure, is LyricOutcome.Unsupported -> {
-                    if (epochSeq.get() != epoch || callback.isNativePublisher(pkg)) return@execute
+                    if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg)) return@execute
                     publishStatus(
                         currentStatus.copy(
                             resolutionState = if (existingDoc != null) EngineResolutionState.MATCHED else EngineResolutionState.TRANSIENT_FAILURE,
@@ -472,17 +490,17 @@ class UniversalLyricEngine @JvmOverloads constructor(
     }
 
     private fun scheduleOffsetCalibration(
-        epoch: Long,
+        trackEpoch: Long,
         pkg: String,
         cleaned: CleanedMetadata,
         doc: LyricDoc,
     ) {
         audioExecutor.execute {
-            if (epochSeq.get() != epoch || callback.isNativePublisher(pkg)) return@execute
+            if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg)) return@execute
             // Wait briefly if playback is still buffering right after a track switch.
             var waited = 0
             while (!callback.isPlaying(pkg) && waited < 2_500) {
-                if (epochSeq.get() != epoch || callback.isNativePublisher(pkg)) return@execute
+                if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg)) return@execute
                 try {
                     Thread.sleep(250L)
                 } catch (_: InterruptedException) {
@@ -490,8 +508,9 @@ class UniversalLyricEngine @JvmOverloads constructor(
                 }
                 waited += 250
             }
-            if (epochSeq.get() != epoch || callback.isNativePublisher(pkg) || !callback.isPlaying(pkg)) return@execute
+            if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg) || !callback.isPlaying(pkg)) return@execute
 
+            val captureEpoch = captureEpochSeq.incrementAndGet()
             val settings = settingsProvider()
             val uid = callback.uidForPackage(pkg)
             val source = audioSourceFactory(uid)
@@ -508,11 +527,13 @@ class UniversalLyricEngine @JvmOverloads constructor(
 
             try {
                 calController.capture(
-                    epoch = epoch,
+                    epoch = captureEpoch,
                     source = source,
                     playbackPositionProvider = { callback.currentPlaybackPositionMs(pkg) },
                 ) { window ->
-                    if (epochSeq.get() != epoch || callback.isNativePublisher(pkg)) return@capture true
+                    if (trackEpochSeq.get() != trackEpoch || captureEpochSeq.get() != captureEpoch || callback.isNativePublisher(pkg)) {
+                        return@capture true
+                    }
 
                     // Stage A: millisecond-accurate offset via live audio fingerprint recognition
                     if (useRecognition) {
@@ -535,7 +556,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
                                 mode = settings.recognitionMode,
                                 request = req,
                                 allowCache = false,
-                            ) { epochSeq.get() != epoch }
+                            ) { trackEpochSeq.get() != trackEpoch || captureEpochSeq.get() != captureEpoch }
                             val matchOffset = rec?.matchOffsetMs
                             if (rec != null && matchOffset != null) {
                                 val titleSim = LyricScorer.calculateTitleSimilarity(cleaned.title, rec.title)
@@ -553,7 +574,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
                                     }
                                     if (abs(rawOffset) <= MAX_FINGERPRINT_CALIBRATION_OFFSET_MS) {
                                         val smoothed = offsetSmoother.update(rawOffset, highConfidence = true)
-                                        if (smoothed != null && epochSeq.get() == epoch && !callback.isNativePublisher(pkg)) {
+                                        if (smoothed != null && trackEpochSeq.get() == trackEpoch && !callback.isNativePublisher(pkg)) {
                                             calibrated = true
                                             callback.onEngineOffsetCalibrated(pkg, smoothed)
                                             publishStatus(currentStatus.copy(offsetMs = smoothed, updatedAtMs = wallClockMs()))
@@ -582,7 +603,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
                         )
                         if (est.accepted &&
                             abs(est.offsetMs) in MIN_ENVELOPE_CALIBRATION_OFFSET_MS..EnvelopeOffsetEstimator.DEFAULT_MAX_SHIFT_MS &&
-                            epochSeq.get() == epoch &&
+                            trackEpochSeq.get() == trackEpoch &&
                             !callback.isNativePublisher(pkg)
                         ) {
                             val smoothed = offsetSmoother.update(est.offsetMs, highConfidence = false)

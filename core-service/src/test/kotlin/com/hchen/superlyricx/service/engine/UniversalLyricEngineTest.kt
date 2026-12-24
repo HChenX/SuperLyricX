@@ -253,4 +253,64 @@ class UniversalLyricEngineTest {
         engine.onMediaSnapshot(MediaSnapshot("com.player", title = "Track B", artist = "Artist", durationMs = 240_000L, timestampMs = 5_000L))
         assertEquals(listOf("com.player", "com.player"), clearedPackages)
     }
+
+    @Test
+    fun `transient pause during metadata fetch does not discard fetched lyrics`() {
+        val queued = ArrayList<Runnable>()
+        val deferredExecutor = object : AbstractExecutorService() {
+            override fun shutdown() = Unit
+            override fun shutdownNow(): List<Runnable> = emptyList()
+            override fun isShutdown(): Boolean = false
+            override fun isTerminated(): Boolean = false
+            override fun awaitTermination(timeout: Long, unit: TimeUnit): Boolean = true
+            override fun execute(command: Runnable) {
+                queued += command
+            }
+        }
+        val doc = LyricDoc(
+            lines = listOf(LyricLine(0L, 5_000L, "先说谎的人")),
+            title = "先说谎的人",
+            artist = "h3R3刘清云&张鑫",
+            durationMs = 168_000L,
+        )
+        val fetcher = MultiSourceLyricFetcher(
+            providers = listOf(object : OnlineLyricProvider {
+                override val name = "QQMusic"
+                override val catalog = LyricCatalog.QQ
+                override fun fetch(identity: TrackIdentity, cache: LyricCacheStore?) = LyricOutcome.Success(doc)
+            })
+        )
+        var resolvedTitle: String? = null
+        val engine = UniversalLyricEngine(
+            lyricFetcher = fetcher,
+            recognitionOrchestrator = RecognitionOrchestrator(),
+            audioSourceFactory = { null },
+            settingsProvider = { EngineSettings(privilegedCaptureEnabled = false, recognitionMode = RecognitionEngineMode.OFF) },
+            callback = object : UniversalLyricEngine.Callback {
+                override fun isNativePublisher(packageName: String) = false
+                override fun currentPlaybackPositionMs(packageName: String) = 0L
+                override fun isPlaying(packageName: String) = false
+                override fun uidForPackage(packageName: String) = 10375
+                override fun onEngineLyricResolved(packageName: String, doc: LyricDoc, offsetMs: Long, source: EngineLyricSource) {
+                    resolvedTitle = doc.title
+                }
+
+                override fun onEngineOffsetCalibrated(packageName: String, offsetMs: Long) = Unit
+                override fun onStatusUpdated(snapshot: EngineStatusSnapshot) = Unit
+            },
+            executor = deferredExecutor,
+            audioExecutor = DirectExecutor(),
+        )
+
+        engine.onMediaSnapshot(
+            MediaSnapshot("cn.wenyu.bodian", title = "先说谎的人", artist = "h3R3刘清云&张鑫", durationMs = 168_000L, timestampMs = 1_000L)
+        )
+        // Player emits transient STATE_PAUSED right after metadata update while loading the track
+        engine.onPlaybackPausedOrStopped("cn.wenyu.bodian")
+        // Now the in-flight metadata fetch completes
+        queued.forEach { it.run() }
+
+        assertEquals("先说谎的人", resolvedTitle)
+        assertEquals(EngineResolutionState.MATCHED, engine.currentStatus().resolutionState)
+    }
 }
