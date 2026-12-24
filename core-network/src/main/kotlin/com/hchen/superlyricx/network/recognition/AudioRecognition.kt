@@ -459,10 +459,23 @@ class RecognitionOrchestrator(
                 val result = provider.recognize(request)
                 breaker.recordSuccess(provider.name)
                 if (result != null) {
+                    NetworkDiag.d(
+                        "Recognition",
+                        "${provider.name} matched: \"${result.title}\" / \"${result.artist}\"" +
+                            " offset=${result.matchOffsetMs}ms rms=${"%.4f".format(request.bundle.rmsEnergy)}" +
+                            " shazamPeaks=${request.bundle.shazam?.peakCount ?: 0}",
+                    )
                     if (safeCacheKey != null && cache != null) {
                         cache.putAsync(LyricCacheStore.NS_RECOGNITION, safeCacheKey, result.toJsonString())
                     }
                     return result
+                } else {
+                    NetworkDiag.d(
+                        "Recognition",
+                        "${provider.name} miss: dur=${request.bundle.durationMs}ms" +
+                            " rms=${"%.4f".format(request.bundle.rmsEnergy)}" +
+                            " shazamPeaks=${request.bundle.shazam?.peakCount ?: 0}",
+                    )
                 }
             } catch (t: Throwable) {
                 breaker.recordFailure(provider.name)

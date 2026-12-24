@@ -90,6 +90,7 @@ public final class LyricScorer {
     );
     private static final Pattern COMBINING_MARK_PATTERN = Pattern.compile("\\p{M}+");
     private static final Pattern MULTIPLE_SPACES_PATTERN = Pattern.compile("\\s+");
+    private static final Pattern EMBEDDED_DASH_PATTERN = Pattern.compile("\\s*[-–—]\\s*");
     private static final Set<String> NOISE_BRACKET_LABELS = Set.of(
         "explicit", "explicit version", "deluxe", "deluxe edition", "digital",
         "digital edition", "album edit", "radio edit", "clean", "clean version",
@@ -550,6 +551,69 @@ public final class LyricScorer {
                                         @Nullable String candidateTitle,
                                         @Nullable String candidateArtist,
                                         long candidateDurationMs) {
+        double primary = scoreCandidateCore(
+            targetTitle,
+            targetArtist,
+            targetDurationMs,
+            candidateTitle,
+            candidateArtist,
+            candidateDurationMs
+        );
+        if (primary > MIN_ACCEPT_SCORE || targetTitle == null || targetTitle.isEmpty()) {
+            return primary;
+        }
+
+        // UGC/short-video players (e.g. Qishui/Douyin) frequently place "Title-Artist" or
+        // "Artist-Title" in the title while setting artist to the uploader nickname.
+        // Only apply when BOTH halves strongly match the candidate's title and artist.
+        double embeddedBest = scoreEmbeddedTitleArtist(
+            targetTitle,
+            targetDurationMs,
+            candidateTitle,
+            candidateArtist,
+            candidateDurationMs
+        );
+        return Math.max(primary, embeddedBest);
+    }
+
+    private static double scoreEmbeddedTitleArtist(@NonNull String targetTitle,
+                                                   long targetDurationMs,
+                                                   @Nullable String candidateTitle,
+                                                   @Nullable String candidateArtist,
+                                                   long candidateDurationMs) {
+        if (candidateTitle == null || candidateArtist == null) return 0.0;
+        Matcher m = EMBEDDED_DASH_PATTERN.matcher(targetTitle);
+        double best = 0.0;
+        while (m.find()) {
+            String left = targetTitle.substring(0, m.start()).trim();
+            String right = targetTitle.substring(m.end()).trim();
+            if (left.isEmpty() || right.isEmpty()) continue;
+
+            best = Math.max(best, evaluateEmbeddedPair(left, right, targetDurationMs, candidateTitle, candidateArtist, candidateDurationMs));
+            best = Math.max(best, evaluateEmbeddedPair(right, left, targetDurationMs, candidateTitle, candidateArtist, candidateDurationMs));
+        }
+        return best;
+    }
+
+    private static double evaluateEmbeddedPair(@NonNull String splitTitle,
+                                               @NonNull String splitArtist,
+                                               long targetDurationMs,
+                                               @NonNull String candidateTitle,
+                                               @NonNull String candidateArtist,
+                                               long candidateDurationMs) {
+        double titleSim = calculateTitleSimilarity(splitTitle, candidateTitle);
+        if (titleSim < 0.85) return 0.0;
+        double artistSim = calculateArtistSimilarity(splitArtist, candidateArtist);
+        if (artistSim < 0.80) return 0.0;
+        return scoreCandidateCore(splitTitle, splitArtist, targetDurationMs, candidateTitle, candidateArtist, candidateDurationMs) * 0.95;
+    }
+
+    private static double scoreCandidateCore(@Nullable String targetTitle,
+                                             @Nullable String targetArtist,
+                                             long targetDurationMs,
+                                             @Nullable String candidateTitle,
+                                             @Nullable String candidateArtist,
+                                             long candidateDurationMs) {
         double titleSim = calculateTitleSimilarity(targetTitle, candidateTitle);
         if (titleSim < MIN_TITLE_SIMILARITY) {
             return 0.0;

@@ -61,4 +61,49 @@ class LyricScorerTest {
         )
         assertEquals(0.0, bootleg, 0.01)
     }
+
+    @Test
+    fun `recovers ugc embedded title-artist when artist field is uploader nickname`() {
+        val ugcMatch = LyricScorer.scoreCandidate(
+            "三生三世-张杰",
+            "梦的存在",
+            256_766L,
+            "三生三世",
+            "张杰",
+            257_000L,
+        )
+        assertTrue(ugcMatch >= 90.0, "Expected embedded title-artist match, got $ugcMatch")
+
+        val reversedMatch = LyricScorer.scoreCandidate(
+            "张杰 - 三生三世",
+            "梦的存在",
+            256_766L,
+            "三生三世",
+            "张杰",
+            257_000L,
+        )
+        assertTrue(reversedMatch >= 90.0, "Expected reversed artist-title match, got $reversedMatch")
+
+        // Variant guard must still reject Live versions even after splitting
+        val liveVariant = LyricScorer.scoreCandidate(
+            "三生三世-张杰",
+            "梦的存在",
+            256_766L,
+            "三生三世 (Live)",
+            "张杰",
+            231_000L,
+        )
+        assertEquals(0.0, liveVariant, 0.01)
+
+        // Non-artist dash suffix must not falsely accept an unrelated artist
+        val wrongArtist = LyricScorer.scoreCandidate(
+            "三生三世-张杰",
+            "梦的存在",
+            256_766L,
+            "三生三世",
+            "任树",
+            257_000L,
+        )
+        assertTrue(wrongArtist < LyricScorer.MIN_ACCEPT_SCORE, "Unrelated artist must stay rejected, got $wrongArtist")
+    }
 }
