@@ -32,7 +32,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -116,6 +118,7 @@ class MainActivity : ComponentActivity() {
                     if (isWideScreen) WideScreenLayout() else CompactScreenLayout()
                 }
 
+                val haptic = LocalHapticFeedback.current
                 WindowDialog(
                     show = showUnavailable,
                     title = stringResource(R.string.warn),
@@ -125,7 +128,10 @@ class MainActivity : ComponentActivity() {
                     Row(horizontalArrangement = Arrangement.Absolute.SpaceBetween) {
                         TextButton(
                             text = stringResource(android.R.string.ok),
-                            onClick = { showUnavailable = false },
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                                showUnavailable = false
+                            },
                             modifier = Modifier.weight(1f),
                             colors = ButtonDefaults.textButtonColorsPrimary(),
                         )

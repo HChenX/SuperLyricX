@@ -33,7 +33,8 @@ dependencies {
     api(project(":core-audio"))
     compileOnly(libs.api)
     implementation(libs.service)
-    implementation(libs.hooktool)
+    implementation(libs.hooktool.kt)
+    implementation(libs.hooktool.utils)
     implementation(libs.superlyricapi)
     implementation(libs.annotation)
 

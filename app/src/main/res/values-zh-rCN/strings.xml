@@ -19,43 +19,43 @@
     <string name="log_D">Debug</string>
 
     <!-- Home Engine Status -->
-    <string name="engine_status_section">通用引擎状态</string>
-    <string name="engine_active_package">活动媒体会话</string>
-    <string name="engine_none_active">待机（无活跃播放）</string>
+    <string name="engine_status_section">引擎状态</string>
+    <string name="engine_active_package">活动会话</string>
+    <string name="engine_none_active">待机</string>
     <string name="engine_resolution_state">解析状态</string>
-    <string name="engine_pollution_status">蓝牙歌词污染检测</string>
-    <string name="engine_pollution_detected">已检测到污染（已介入）</string>
+    <string name="engine_pollution_status">蓝牙歌词污染</string>
+    <string name="engine_pollution_detected">已检测到</string>
     <string name="engine_pollution_clean">正常</string>
-    <string name="engine_lyric_source">当前歌词来源</string>
-    <string name="engine_offset_ms">时间偏移校准</string>
+    <string name="engine_lyric_source">歌词来源</string>
+    <string name="engine_offset_ms">时间偏移</string>
     <string name="engine_current_track">当前曲目</string>
 
     <!-- Engine Settings -->
-    <string name="settings_capture_section">短时音频捕获与听歌识曲</string>
-    <string name="setting_privileged_capture">按需特权捕获（Tier 1）</string>
-    <string name="setting_privileged_capture_summary">仅在元数据污染、未命中或需偏移校准时启动 3s–8s 纯内存采样</string>
-    <string name="setting_hook_capture_bypass">通用 Java Hook 突破禁录（Tier 2）</string>
-    <string name="setting_hook_capture_bypass_summary">无 App 专属逻辑，统一改写 ALLOW_CAPTURE_BY_NONE 为允许捕获</string>
-    <string name="setting_recognition_engine">听歌识曲引擎</string>
-    <string name="recognition_mode_dual">双路（网易云 AFP + Shazam）</string>
-    <string name="recognition_mode_shazam">Shazam 签名</string>
+    <string name="settings_capture_section">音频与识曲</string>
+    <string name="setting_privileged_capture">特权音频捕获</string>
+    <string name="setting_privileged_capture_summary">仅在污染、未命中或需对齐时按需短时内存采样</string>
+    <string name="setting_hook_capture_bypass">解除禁录限制</string>
+    <string name="setting_hook_capture_bypass_summary">通用改写音频捕获策略，无需逐应用适配</string>
+    <string name="setting_recognition_engine">听歌识曲</string>
+    <string name="recognition_mode_dual">双路（AFP + Shazam）</string>
+    <string name="recognition_mode_shazam">Shazam</string>
     <string name="recognition_mode_afp">网易云 AFP</string>
-    <string name="recognition_mode_off">关闭（仅元数据模式）</string>
-    <string name="setting_audd_key">AudD API Key（可选兜底）</string>
+    <string name="recognition_mode_off">关闭</string>
+    <string name="setting_audd_key">AudD 密钥</string>
     <string name="setting_audd_key_set">已配置</string>
-    <string name="setting_audd_key_unset">未配置</string>
-    <string name="setting_audd_key_hint">输入可选的 AudD 官方 REST API Token</string>
-    <string name="setting_offset_calibration">时间偏移校准</string>
-    <string name="setting_offset_calibration_summary">应用识曲毫秒级偏移与人声频段包络互相关兜底校准</string>
+    <string name="setting_audd_key_unset">可选兜底</string>
+    <string name="setting_audd_key_hint">输入 AudD 官方 REST API Token</string>
+    <string name="setting_offset_calibration">偏移校准</string>
+    <string name="setting_offset_calibration_summary">自动对齐歌词时间轴与实际播放进度</string>
 
     <!-- General Settings -->
-    <string name="settings_general_section">维护与应用</string>
-    <string name="clear_cache">清理歌词与识曲缓存</string>
-    <string name="clear_cache_summary">删除已缓存的在线歌词和音频指纹识别结果</string>
+    <string name="settings_general_section">常规</string>
+    <string name="clear_cache">清理缓存</string>
+    <string name="clear_cache_summary">清除已缓存的在线歌词与识曲记录</string>
     <string name="cleared">已清除</string>
     <string name="clear_failed">清除失败</string>
     <string name="hide_icon">隐藏桌面图标</string>
-    <string name="show_icon">显示桌面图标</string>
+    <string name="hide_icon_summary">从桌面隐藏入口，仍可在 LSPosed 中打开</string>
     <string name="icon_toggle_failed">修改图标失败</string>
 
     <!-- API Status -->
@@ -65,7 +65,7 @@
 
     <!-- API Screen -->
     <string name="api_debug">API 调试</string>
-    <string name="api_debug_and_test">API 调试与测试（兼容 3.x / 4.0）</string>
+    <string name="api_debug_and_test">API 调试与测试</string>
     <string name="api_debug_pause_listen">暂停接收监听</string>
     <string name="api_debug_pause_listen_summary_paused">已暂停新包接收，保持当前画面</string>
     <string name="api_debug_pause_listen_summary_running">正常监听实时歌词推送中</string>
@@ -86,7 +86,7 @@
     <string name="unknown_title">未知歌曲</string>
     <string name="api_back_to_current_line">回到播放行</string>
     <string name="api_empty_lyrics_title">暂无播放中的歌词</string>
-    <string name="api_empty_lyrics_subtitle">在任意音乐播放器中播放歌曲\n或点击右上角「调试」面板注入模拟数据</string>
+    <string name="api_empty_lyrics_subtitle">在任意音乐播放器中播放歌曲\n或点击右上角「调试」按钮注入模拟数据</string>
     <string name="api_panel_title">API 实时数据面板</string>
     <string name="api_status_paused">已暂停</string>
     <string name="api_status_stop">播放停止</string>
@@ -115,8 +115,8 @@
     </plurals>
 
     <!-- About -->
-    <string name="about_architecture">架构简介</string>
-    <string name="about_architecture_summary">零逐 App 逆向适配：系统 MediaSession + 通知栏 + 封面 dHash + 按需纯 DSP 音频指纹识曲 + SuperLyricApi 3.x / 4.0 双协议兼容</string>
+    <string name="about_intro">简介</string>
+    <string name="about_intro_summary">通用系统级歌词引擎，无需逐应用适配即可为各类音乐播放器提供实时歌词服务，并完整兼容 SuperLyric API。</string>
     <string name="developer">开发者</string>
     <string name="discussion">交流反馈</string>
     <string name="telegram_group">Telegram 群组</string>

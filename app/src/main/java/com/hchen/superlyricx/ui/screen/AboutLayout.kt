@@ -27,6 +27,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -168,7 +169,7 @@ fun AboutLayout(
                 ) {
                     Icon(
                         modifier = Modifier
-                            .size(120.dp)
+                            .size(132.dp)
                             .graphicsLayer {
                                 alpha = 1f - iconProgress
                                 scaleX = 1f - iconProgress * 0.05f
@@ -186,11 +187,23 @@ fun AboutLayout(
                                 alpha = 1f - nameProgress
                                 scaleX = 1f - nameProgress * 0.05f
                                 scaleY = 1f - nameProgress * 0.05f
-                            },
+                            }
+                            .then(
+                                if (backdrop != null) {
+                                    Modifier.textureBlur(
+                                        backdrop = backdrop,
+                                        shape = RoundedCornerShape(16.dp),
+                                        blurRadius = 150f,
+                                        noiseCoefficient = BlurDefaults.NoiseCoefficient,
+                                        colors = BlurDefaults.blurColors(blendColors = logoBlend),
+                                        contentBlendMode = BlendMode.DstIn,
+                                    )
+                                } else Modifier
+                            ),
                         text = stringResource(R.string.app_name),
                         color = MiuixTheme.colorScheme.onBackground,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 34.sp,
+                        fontSize = 35.sp,
                     )
                     Text(
                         modifier = Modifier
@@ -221,7 +234,10 @@ fun AboutLayout(
                                 .heightIn(min = viewportHeightDp)
                                 .padding(top = pv.calculateTopPadding(), bottom = paddingValues.calculateBottomPadding())
                         ) {
-                            SmallTitle(text = stringResource(R.string.about_architecture))
+                            SmallTitle(
+                                text = stringResource(R.string.about_intro),
+                                modifier = Modifier.padding(top = 6.dp),
+                            )
                             Card(
                                 modifier = Modifier
                                     .padding(horizontal = 12.dp)
@@ -234,11 +250,14 @@ fun AboutLayout(
                             ) {
                                 BasicComponent(
                                     title = stringResource(R.string.app_details),
-                                    summary = stringResource(R.string.about_architecture_summary),
+                                    summary = stringResource(R.string.about_intro_summary),
                                 )
                             }
 
-                            SmallTitle(text = stringResource(R.string.developer))
+                            SmallTitle(
+                                text = stringResource(R.string.developer),
+                                modifier = Modifier.padding(top = 6.dp),
+                            )
                             Card(
                                 modifier = Modifier
                                     .padding(horizontal = 12.dp)
@@ -250,13 +269,45 @@ fun AboutLayout(
                                 ),
                             ) {
                                 ArrowPreference(
-                                    title = "HChenX",
+                                    title = "焕晨",
                                     summary = "GitHub | Developer",
+                                    startAction = {
+                                        Box(Modifier.padding(end = 8.dp)) {
+                                            Icon(
+                                                painter = painterResource(R.drawable.hchen),
+                                                contentDescription = "HuanChen",
+                                                tint = Color.Unspecified,
+                                                modifier = Modifier
+                                                    .size(48.dp)
+                                                    .clip(RoundedCornerShape(10.dp)),
+                                            )
+                                        }
+                                    },
                                     onClick = { openUrl(context, "https://github.com/HChenX") },
+                                )
+                                ArrowPreference(
+                                    title = "晨暮",
+                                    summary = "Love | Forever",
+                                    startAction = {
+                                        Box(Modifier.padding(end = 8.dp)) {
+                                            Icon(
+                                                painter = painterResource(R.drawable.chenmu),
+                                                contentDescription = "ChenMu",
+                                                tint = Color.Unspecified,
+                                                modifier = Modifier
+                                                    .size(48.dp)
+                                                    .clip(RoundedCornerShape(10.dp)),
+                                            )
+                                        }
+                                    },
+                                    onClick = { Toast.makeText(context, "❤\uFE0F", Toast.LENGTH_SHORT).show() },
                                 )
                             }
 
-                            SmallTitle(text = stringResource(R.string.discussion))
+                            SmallTitle(
+                                text = stringResource(R.string.discussion),
+                                modifier = Modifier.padding(top = 6.dp),
+                            )
                             Card(
                                 modifier = Modifier
                                     .padding(horizontal = 12.dp)
@@ -277,7 +328,10 @@ fun AboutLayout(
                                 )
                             }
 
-                            SmallTitle(text = stringResource(R.string.others))
+                            SmallTitle(
+                                text = stringResource(R.string.others),
+                                modifier = Modifier.padding(top = 6.dp),
+                            )
                             Card(
                                 modifier = Modifier
                                     .padding(horizontal = 12.dp)

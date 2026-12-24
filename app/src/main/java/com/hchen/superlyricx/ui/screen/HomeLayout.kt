@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,8 +27,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -48,9 +49,6 @@ import com.hchen.superlyricx.utils.LauncherIconController
 import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.DropdownEntry
-import top.yukonga.miuix.kmp.basic.DropdownItem
-import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
@@ -60,9 +58,6 @@ import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.blur.layerBackdrop
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Settings
-import top.yukonga.miuix.kmp.menu.OverlayIconCascadingDropdownMenu
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
@@ -78,6 +73,7 @@ fun HomeLayout(
     isWideScreen: Boolean = false,
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val viewModel = LocalViewModel.current
     val pagerState = LocalPagerState.current
 
@@ -91,10 +87,10 @@ fun HomeLayout(
 
     var launcherHidden by remember { mutableStateOf(LauncherIconController.isHidden(context)) }
     var showModeDialog by remember { mutableStateOf(false) }
+    var showLogLevelDialog by remember { mutableStateOf(false) }
     var showAuddKeyDialog by remember { mutableStateOf(false) }
     var auddKeyDraft by remember(settings.auddApiKey) { mutableStateOf(settings.auddApiKey) }
 
-    // Poll live system_server engine status while Home is visible
     LaunchedEffect(pagerState.currentPage) {
         while (pagerState.currentPage == UIConstants.HOME_PAGE_INDEX) {
             viewModel.refreshStatus()
@@ -111,62 +107,6 @@ fun HomeLayout(
         )
     }
 
-    val settingsEntries = remember(logLevel, launcherHidden) {
-        listOf(
-            DropdownEntry(
-                items = listOf(
-                    DropdownItem(
-                        text = context.getString(R.string.clear_cache),
-                        selected = false,
-                        onClick = {
-                            viewModel.clearCaches { ok ->
-                                Toast.makeText(
-                                    context,
-                                    if (ok) R.string.cleared else R.string.clear_failed,
-                                    Toast.LENGTH_SHORT,
-                                ).show()
-                            }
-                        },
-                    ),
-                    DropdownItem(
-                        text = context.getString(if (launcherHidden) R.string.show_icon else R.string.hide_icon),
-                        selected = false,
-                        onClick = {
-                            val next = !launcherHidden
-                            if (LauncherIconController.setHidden(context, next)) {
-                                launcherHidden = next
-                            } else {
-                                Toast.makeText(context, R.string.icon_toggle_failed, Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                    ),
-                    DropdownItem(
-                        text = context.getString(R.string.log_level),
-                        children = logLevels.mapIndexed { index, text ->
-                            DropdownItem(
-                                text = text,
-                                selected = logLevel == index,
-                                onClick = { viewModel.setLogLevel(index) },
-                            )
-                        },
-                    ),
-                )
-            )
-        )
-    }
-
-    val actions: @Composable RowScope.() -> Unit = {
-        OverlayIconCascadingDropdownMenu(
-            entries = settingsEntries,
-            collapseOnSelection = true,
-        ) {
-            Icon(
-                imageVector = MiuixIcons.Settings,
-                contentDescription = stringResource(R.string.settings_general_section),
-            )
-        }
-    }
-
     Scaffold(
         modifier = modifier.fillMaxSize(),
         topBar = {
@@ -177,7 +117,6 @@ fun HomeLayout(
                         scrollBehavior = scrollBehavior,
                         defaultWindowInsetsPadding = false,
                         color = if (blurActive) Color.Transparent else colorScheme.surface,
-                        actions = actions,
                     )
                 } else {
                     TopAppBar(
@@ -185,7 +124,6 @@ fun HomeLayout(
                         scrollBehavior = scrollBehavior,
                         defaultWindowInsetsPadding = false,
                         color = if (blurActive) Color.Transparent else colorScheme.surface,
-                        actions = actions,
                     )
                 }
             }
@@ -200,28 +138,38 @@ fun HomeLayout(
                     .nestedScroll(scrollBehavior.nestedScrollConnection),
                 contentPadding = PaddingValues(
                     top = pv.calculateTopPadding(),
-                    bottom = paddingValues.calculateBottomPadding() + 16.dp,
+                    bottom = paddingValues.calculateBottomPadding() + 12.dp,
                 ),
                 overscrollEffect = null,
             ) {
                 item(key = "status_title") {
-                    SmallTitle(text = stringResource(R.string.engine_status_section))
+                    SmallTitle(
+                        text = stringResource(R.string.engine_status_section),
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
                 }
                 item(key = "status_card") {
                     EngineStatusCard(
                         status = status,
-                        onRefresh = { viewModel.refreshStatus() },
+                        onRefresh = {
+                            haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                            viewModel.refreshStatus()
+                        },
                     )
                 }
 
                 item(key = "capture_title") {
-                    SmallTitle(text = stringResource(R.string.settings_capture_section))
+                    SmallTitle(
+                        text = stringResource(R.string.settings_capture_section),
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
                 }
                 item(key = "capture_card") {
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                            .padding(horizontal = 12.dp)
+                            .padding(bottom = 12.dp)
                     ) {
                         SwitchPreference(
                             checked = settings.privilegedCaptureEnabled,
@@ -261,19 +209,29 @@ fun HomeLayout(
                     }
                 }
 
-                item(key = "maintenance_title") {
-                    SmallTitle(text = stringResource(R.string.settings_general_section))
+                item(key = "general_title") {
+                    SmallTitle(
+                        text = stringResource(R.string.settings_general_section),
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
                 }
-                item(key = "maintenance_card") {
+                item(key = "general_card") {
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                            .padding(horizontal = 12.dp)
+                            .padding(bottom = 12.dp)
                     ) {
+                        ArrowPreference(
+                            title = stringResource(R.string.log_level),
+                            summary = logLevels.getOrElse(logLevel) { logLevels[0] },
+                            onClick = { showLogLevelDialog = true },
+                        )
                         ArrowPreference(
                             title = stringResource(R.string.clear_cache),
                             summary = stringResource(R.string.clear_cache_summary),
                             onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                                 viewModel.clearCaches { ok ->
                                     Toast.makeText(
                                         context,
@@ -293,6 +251,7 @@ fun HomeLayout(
                                 }
                             },
                             title = stringResource(R.string.hide_icon),
+                            summary = stringResource(R.string.hide_icon_summary),
                         )
                     }
                 }
@@ -310,8 +269,35 @@ fun HomeLayout(
                     TextButton(
                         text = recognitionModeLabel(mode),
                         onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.Confirm)
                             viewModel.setRecognitionMode(mode)
                             showModeDialog = false
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = if (selected) {
+                            ButtonDefaults.textButtonColorsPrimary()
+                        } else {
+                            ButtonDefaults.textButtonColors()
+                        },
+                    )
+                }
+            }
+        }
+
+        WindowDialog(
+            show = showLogLevelDialog,
+            title = stringResource(R.string.log_level),
+            onDismissRequest = { showLogLevelDialog = false },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                logLevels.forEachIndexed { index, label ->
+                    val selected = logLevel == index
+                    TextButton(
+                        text = label,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                            viewModel.setLogLevel(index)
+                            showLogLevelDialog = false
                         },
                         modifier = Modifier.fillMaxWidth(),
                         colors = if (selected) {
@@ -340,13 +326,17 @@ fun HomeLayout(
             Row(horizontalArrangement = Arrangement.Absolute.SpaceBetween) {
                 TextButton(
                     text = stringResource(android.R.string.cancel),
-                    onClick = { showAuddKeyDialog = false },
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.Reject)
+                        showAuddKeyDialog = false
+                    },
                     modifier = Modifier.weight(1f),
                 )
                 Spacer(Modifier.width(16.dp))
                 TextButton(
                     text = stringResource(android.R.string.ok),
                     onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.Confirm)
                         viewModel.setAuddApiKey(auddKeyDraft)
                         showAuddKeyDialog = false
                     },
@@ -366,7 +356,8 @@ private fun EngineStatusCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 4.dp),
+            .padding(horizontal = 12.dp)
+            .padding(bottom = 12.dp),
         onClick = onRefresh,
     ) {
         Column(

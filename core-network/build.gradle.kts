@@ -33,7 +33,6 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.okhttp.brotli)
     implementation(libs.gson)
-    implementation(libs.hooktool)
     implementation(libs.annotation)
 
     testImplementation(platform(libs.junit.bom))

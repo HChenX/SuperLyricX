@@ -30,7 +30,7 @@ android {
 dependencies {
     api(project(":core-kernel"))
     compileOnly(libs.api)
-    implementation(libs.hooktool)
+    implementation(libs.hooktool.kt)
     implementation(libs.annotation)
 
     testImplementation(platform(libs.junit.bom))

@@ -45,7 +45,9 @@ miuix-blur-android = { module = "top.yukonga.miuix.kmp:miuix-blur-android", vers
 
 api = { module = "io.github.libxposed:api", version.ref = "api" }
 service = { module = "io.github.libxposed:service", version.ref = "service" }
-hooktool = { group = "com.github.HChenX", name = "HookTool", version.ref = "hooktool" }
+hooktool-kt = { group = "com.github.HChenX.HookTool", name = "hooktool-kt", version.ref = "hooktool" }
+hooktool-xposed = { group = "com.github.HChenX.HookTool", name = "hooktool-xposed", version.ref = "hooktool" }
+hooktool-utils = { group = "com.github.HChenX.HookTool", name = "hooktool-utils", version.ref = "hooktool" }
 
 gson = { module = "com.google.code.gson:gson", version.ref = "gson" }
 json = { module = "org.json:json", version.ref = "json" }
