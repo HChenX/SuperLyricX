@@ -274,6 +274,48 @@ internal fun ApiCurrentLineCard(
             }
             Text(lineText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colorScheme.onSecondaryContainer)
 
+            val transText = currentLine?.translation
+            if (!transText.isNullOrEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(colorScheme.tertiaryContainer)
+                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                    ) {
+                        Text(text = stringResource(R.string.api_tag_trans), fontSize = 10.sp, color = colorScheme.onTertiaryContainer)
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = transText,
+                        fontSize = 13.sp,
+                        color = colorScheme.onBackgroundVariant,
+                    )
+                }
+            }
+
+            val secText = currentLine?.phonetic
+            if (!secText.isNullOrEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(colorScheme.tertiaryContainer)
+                            .padding(horizontal = 4.dp, vertical = 1.dp)
+                    ) {
+                        Text(text = stringResource(R.string.api_tag_secondary), fontSize = 10.sp, color = colorScheme.onTertiaryContainer)
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = secText,
+                        fontSize = 13.sp,
+                        color = colorScheme.onBackgroundVariant,
+                    )
+                }
+            }
+
             val words = currentLine?.words
             if (!words.isNullOrEmpty()) {
                 Spacer(Modifier.height(8.dp))

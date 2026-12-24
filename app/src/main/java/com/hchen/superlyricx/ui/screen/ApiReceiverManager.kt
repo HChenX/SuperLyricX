@@ -182,11 +182,26 @@ internal object ApiReceiverManager {
                 "Look at the azure sky",
                 "kan wei lan de tian kong",
             ),
-            Line("白云在轻轻飘动", 2700, 5600, null, "White clouds drift softly by", null),
+            Line(
+                "白云在轻轻飘动", 2700, 5600,
+                listOf(
+                    Word("白", 2700, 3100),
+                    Word("云", 3100, 3500),
+                    Word("在", 3500, 3800),
+                    Word("轻", 3800, 4200),
+                    Word("轻", 4200, 4600),
+                    Word("飘", 4600, 5000),
+                    Word("动", 5000, 5600),
+                ),
+                "White clouds drift softly by",
+                null,
+            ),
             Line("耳边回响着熟悉的旋律", 5700, 9000),
             Line("那是我们写下的歌", 9100, 13000),
+            Line("记录下青春最初的颜色", 13100, 17500),
+            Line("穿越时空的思念依然如昨", 17600, 22000),
         )
-        val lyric = Lyric("mock_slx_001", "晴天之歌", "SuperLyricX", "Demo Album", 13_000L, lines)
+        val lyric = Lyric("mock_slx_001", "晴天之歌", "SuperLyricX", "Demo Album", 22_000L, lines)
         publishMock(lyric, 0, 600L, PlaybackState.PLAYING, EVENT_FULL)
     }
 

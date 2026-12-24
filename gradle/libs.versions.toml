@@ -10,7 +10,7 @@ foundationAndroid = "1.13.1"
 activityCompose = "1.13.1"
 lifecycleViewmodelKtx = "2.11.1"
 # Miuix
-miuixAndroid = "0.9.4"
+miuixAndroid = "0.9.5-rc06"
 # Xposed
 api = "102.0.0"
 service = "102.0.0"
@@ -37,9 +37,9 @@ lifecycle-viewmodel-ktx = { module = "androidx.lifecycle:lifecycle-viewmodel-ktx
 
 miuix-core-android = { module = "top.yukonga.miuix.kmp:miuix-core-android", version.ref = "miuixAndroid" }
 miuix-ui-android = { module = "top.yukonga.miuix.kmp:miuix-ui-android", version.ref = "miuixAndroid" }
-miuix-shader-android = { module = "top.yukonga.miuix.kmp:miuix-shader-android", version.ref = "miuixAndroid" }
+miuix-material-android = { module = "top.yukonga.miuix.kmp:miuix-material-android", version.ref = "miuixAndroid" }
 miuix-squircle-android = { module = "top.yukonga.miuix.kmp:miuix-squircle-android", version.ref = "miuixAndroid" }
-miuix-icons-android = { module = "top.yukonga.miuix.kmp:miuix-icons-android", version.ref = "miuixAndroid" }
+miuix-icons-symbol-android = { module = "top.yukonga.miuix.kmp:miuix-icons-symbol-android", version.ref = "miuixAndroid" }
 miuix-preference-android = { module = "top.yukonga.miuix.kmp:miuix-preference-android", version.ref = "miuixAndroid" }
 miuix-blur-android = { module = "top.yukonga.miuix.kmp:miuix-blur-android", version.ref = "miuixAndroid" }
 

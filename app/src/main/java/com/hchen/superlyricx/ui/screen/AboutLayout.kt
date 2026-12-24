@@ -116,7 +116,7 @@ fun AboutLayout(
         Modifier.textureBlur(
             backdrop = backdrop,
             shape = RoundedCornerShape(24.dp),
-            blurRadius = 150f,
+            blurRadius = 100f,
             noiseCoefficient = BlurDefaults.NoiseCoefficient,
             colors = BlurDefaults.blurColors(blendColors = logoBlend),
             contentBlendMode = BlendMode.DstIn,
@@ -139,6 +139,7 @@ fun AboutLayout(
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
+        popupHost = {},
         topBar = {
             BlurredBar(backdrop = barBackdrop, blurEnabled = blurActive) {
                 SmallTopAppBar(
@@ -193,7 +194,7 @@ fun AboutLayout(
                                     Modifier.textureBlur(
                                         backdrop = backdrop,
                                         shape = RoundedCornerShape(16.dp),
-                                        blurRadius = 150f,
+                                        blurRadius = 100f,
                                         noiseCoefficient = BlurDefaults.NoiseCoefficient,
                                         colors = BlurDefaults.blurColors(blendColors = logoBlend),
                                         contentBlendMode = BlendMode.DstIn,

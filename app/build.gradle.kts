@@ -33,7 +33,7 @@ android {
     namespace = "com.hchen.superlyricx"
     compileSdk {
         version = release(37) {
-            minorApiLevel = 1
+            minorApiLevel = 2
         }
     }
 
@@ -136,8 +136,8 @@ dependencies {
     implementation(libs.miuix.ui.android)
     implementation(libs.miuix.preference.android)
     implementation(libs.miuix.blur.android)
-    implementation(libs.miuix.icons.android)
-    implementation(libs.miuix.shader.android)
+    implementation(libs.miuix.icons.symbol.android)
+    implementation(libs.miuix.material.android)
     implementation(libs.miuix.squircle.android)
 
     compileOnly(libs.api)

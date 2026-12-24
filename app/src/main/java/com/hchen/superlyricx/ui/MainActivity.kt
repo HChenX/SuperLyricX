@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -44,7 +46,6 @@ import com.hchen.superlyricx.ui.data.LocalHandlePagerChange
 import com.hchen.superlyricx.ui.data.LocalPagerState
 import com.hchen.superlyricx.ui.data.LocalViewModel
 import com.hchen.superlyricx.ui.data.UIConstants
-import com.hchen.superlyricx.ui.effect.BlurredBar
 import com.hchen.superlyricx.ui.effect.rememberBlurBackdrop
 import com.hchen.superlyricx.ui.screen.AboutLayout
 import com.hchen.superlyricx.ui.screen.ApiLayout
@@ -55,20 +56,26 @@ import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.FloatingNavigationBar
+import top.yukonga.miuix.kmp.basic.FloatingNavigationBarItem
+import top.yukonga.miuix.kmp.basic.FloatingToolbarDefaults
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
-import top.yukonga.miuix.kmp.basic.NavigationBar
-import top.yukonga.miuix.kmp.basic.NavigationBarDisplayMode
-import top.yukonga.miuix.kmp.basic.NavigationBarItem
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.basic.VerticalDivider
+import top.yukonga.miuix.kmp.blur.BlendColorEntry
+import top.yukonga.miuix.kmp.blur.BlurDefaults
 import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.blur.textureBlur
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.HorizontalSplit
-import top.yukonga.miuix.kmp.icon.extended.Info
-import top.yukonga.miuix.kmp.icon.extended.Music
+import top.yukonga.miuix.kmp.icon.symbol.HorizontalSplit
+import top.yukonga.miuix.kmp.icon.symbol.Info
+import top.yukonga.miuix.kmp.icon.symbol.Music1
+import top.yukonga.miuix.kmp.material.EdgeStrokes
+import top.yukonga.miuix.kmp.material.edgeStroke
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
@@ -142,23 +149,46 @@ class MainActivity : ComponentActivity() {
         val handlePagerChange = LocalHandlePagerChange.current
         val backdrop = rememberBlurBackdrop()
         val blurActive = backdrop != null
+        val isDark = isSystemInDarkTheme()
+        val floatingBarShape = RoundedCornerShape(FloatingToolbarDefaults.CornerRadius)
+        val floatingBarColor = if (blurActive) Color.Transparent else colorScheme.surfaceContainer
+        val floatingStroke = remember(isDark) {
+            if (isDark) EdgeStrokes.MiddleDark else EdgeStrokes.MiddleLight
+        }
 
         Scaffold(
             modifier = modifier.fillMaxSize(),
             bottomBar = {
-                BlurredBar(backdrop = backdrop, blurEnabled = blurActive) {
-                    NavigationBar(
-                        mode = NavigationBarDisplayMode.IconWithSelectedLabel,
-                        color = if (blurActive) Color.Transparent else colorScheme.surface,
-                    ) {
-                        navigationItems.forEach { item ->
-                            NavigationBarItem(
-                                label = stringResource(item.labelRes),
-                                icon = item.icon,
-                                selected = pagerState.currentPage == item.index,
-                                onClick = { handlePagerChange(false, item.index) },
+                FloatingNavigationBar(
+                    modifier = if (blurActive) {
+                        Modifier
+                            .textureBlur(
+                                backdrop = backdrop,
+                                shape = floatingBarShape,
+                                blurRadius = 25f,
+                                colors = BlurDefaults.blurColors(
+                                    blendColors = listOf(
+                                        BlendColorEntry(color = colorScheme.surfaceContainer.copy(alpha = 0.6f)),
+                                    ),
+                                ),
                             )
-                        }
+                            .edgeStroke(
+                                shape = floatingBarShape,
+                                stroke = floatingStroke,
+                            )
+                    } else {
+                        Modifier
+                    },
+                    color = floatingBarColor,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    navigationItems.forEach { item ->
+                        FloatingNavigationBarItem(
+                            label = stringResource(item.labelRes),
+                            icon = item.icon,
+                            selected = pagerState.currentPage == item.index,
+                            onClick = { handlePagerChange(false, item.index) },
+                        )
                     }
                 }
             },
@@ -317,9 +347,11 @@ class MainActivity : ComponentActivity() {
         val icon: ImageVector,
     )
 
-    private val navigationItems = listOf(
-        NavigationItemData(UIConstants.HOME_PAGE_INDEX, R.string.home, MiuixIcons.HorizontalSplit),
-        NavigationItemData(UIConstants.API_PAGE_INDEX, R.string.api, MiuixIcons.Music),
-        NavigationItemData(UIConstants.ABOUT_PAGE_INDEX, R.string.about, MiuixIcons.Info),
-    )
+    private val navigationItems by lazy {
+        listOf(
+            NavigationItemData(UIConstants.HOME_PAGE_INDEX, R.string.home, MiuixIcons.Symbol.HorizontalSplit.toImageVector()),
+            NavigationItemData(UIConstants.API_PAGE_INDEX, R.string.api, MiuixIcons.Symbol.Music1.toImageVector()),
+            NavigationItemData(UIConstants.ABOUT_PAGE_INDEX, R.string.about, MiuixIcons.Symbol.Info.toImageVector()),
+        )
+    }
 }

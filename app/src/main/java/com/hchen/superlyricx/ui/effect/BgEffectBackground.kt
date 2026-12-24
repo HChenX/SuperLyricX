@@ -1,5 +1,6 @@
 package com.hchen.superlyricx.ui.effect
 
+import android.os.Build
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -12,6 +13,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
@@ -25,9 +28,11 @@ import top.yukonga.miuix.kmp.blur.BlendColorEntry
 import top.yukonga.miuix.kmp.blur.BlurBlendMode
 import top.yukonga.miuix.kmp.blur.BlurDefaults
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
-import top.yukonga.miuix.kmp.blur.isRuntimeShaderSupported
+import top.yukonga.miuix.kmp.blur.ProgressiveBlur
+import top.yukonga.miuix.kmp.blur.progressiveTextureBlur
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.blur.textureBlur
+import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.floor
 
@@ -48,8 +53,10 @@ fun BgEffectBackground(
     alpha: () -> Float = { 1f },
     content: @Composable (BoxScope.() -> Unit),
 ) {
-    val shaderSupported = remember { isRuntimeShaderSupported() }
-    if (!shaderSupported) {
+    val shaderSupported = remember {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && isRuntimeShaderSupported()
+    }
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || !shaderSupported) {
         Box(modifier = modifier, content = content)
         return
     }
@@ -111,13 +118,13 @@ private fun shouldShowSplitPane(): Boolean {
 @Composable
 fun rememberBlurBackdrop(): LayerBackdrop? {
     if (!isRuntimeShaderSupported()) return null
-    val surfaceColor = MiuixTheme.colorScheme.surface
-    return rememberLayerBackdrop {
-        drawRect(surfaceColor)
-        drawContent()
-    }
+    return rememberLayerBackdrop(backgroundColor = MiuixTheme.colorScheme.surface)
 }
 
+/**
+ * Progressive (gradient) blurred top bar wrapper matching Miuix 0.9.5's GlassTopAppBar
+ * progressive band: strongest blur & surface tint at the top edge, fading smoothly to clear.
+ */
 @Composable
 fun BlurredBar(
     modifier: Modifier = Modifier,
@@ -125,24 +132,38 @@ fun BlurredBar(
     blurEnabled: Boolean,
     content: @Composable () -> Unit,
 ) {
-    Box(
-        modifier = modifier.then(
-            if (blurEnabled && backdrop != null) {
-                Modifier.textureBlur(
-                    backdrop = backdrop,
-                    shape = RectangleShape,
-                    blurRadius = 25f,
-                    colors = BlurDefaults.blurColors(
-                        blendColors = listOf(
-                            BlendColorEntry(color = MiuixTheme.colorScheme.surface.copy(0.8f)),
-                        ),
-                    ),
-                )
-            } else {
-                Modifier
-            }
+    val blurActive = blurEnabled && backdrop != null
+    val surfaceColor = MiuixTheme.colorScheme.surface
+    val progressiveGradient = remember {
+        ProgressiveBlur.Top.copy(curve = 0.6f)
+    }
+    val scrimBrush = remember(surfaceColor) {
+        Brush.verticalGradient(
+            0f to surfaceColor.copy(alpha = 0.72f),
+            0.35f to surfaceColor.copy(alpha = 0.56f),
+            0.65f to surfaceColor.copy(alpha = 0.30f),
+            0.88f to surfaceColor.copy(alpha = 0.08f),
+            1f to Color.Transparent,
         )
-    ) {
+    }
+
+    Box(modifier = modifier) {
+        if (blurActive) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .progressiveTextureBlur(
+                        backdrop = backdrop,
+                        shape = RectangleShape,
+                        blurRadius = 32f,
+                        gradient = progressiveGradient,
+                        enabled = true,
+                    )
+                    .drawBehind {
+                        drawRect(brush = scrimBrush)
+                    },
+            )
+        }
         content()
     }
 }

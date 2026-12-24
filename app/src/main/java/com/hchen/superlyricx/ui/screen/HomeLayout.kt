@@ -16,6 +16,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -285,11 +288,11 @@ private fun AuddKeyDialog(
 ) {
     val haptic = LocalHapticFeedback.current
     val focusManager = LocalFocusManager.current
-    var draft by remember { mutableStateOf(initialKey) }
+    val textFieldState = rememberTextFieldState(initialKey)
 
     LaunchedEffect(show) {
         if (show) {
-            draft = initialKey
+            textFieldState.setTextAndPlaceCursorAtEnd(initialKey)
         }
     }
 
@@ -303,9 +306,8 @@ private fun AuddKeyDialog(
         },
     ) {
         TextField(
-            value = draft,
-            onValueChange = { draft = it },
-            singleLine = true,
+            state = textFieldState,
+            lineLimits = TextFieldLineLimits.SingleLine,
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(Modifier.height(12.dp))
@@ -325,7 +327,7 @@ private fun AuddKeyDialog(
                 onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.Confirm)
                     focusManager.clearFocus()
-                    onSave(draft)
+                    onSave(textFieldState.text.toString())
                     onDismiss()
                 },
                 modifier = Modifier.weight(1f),

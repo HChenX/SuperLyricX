@@ -42,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -67,7 +68,8 @@ import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Music
+import top.yukonga.miuix.kmp.icon.symbol.Music1
+import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 
@@ -84,6 +86,7 @@ internal fun ApiLyricPlayerView(
     var isUserBrowsing by remember { mutableStateOf(false) }
     val lyricListState = rememberLazyListState()
     val isUserDragging by lyricListState.interactionSource.collectIsDraggedAsState()
+    val musicIcon = remember { MiuixIcons.Symbol.Music1.toImageVector() }
 
     LaunchedEffect(isUserDragging) {
         if (isUserDragging) isUserBrowsing = true
@@ -224,13 +227,20 @@ internal fun ApiLyricPlayerView(
                                     transformOrigin = TransformOrigin(0f, 0.5f)
                                 }
                         ) {
+                            val lineDuration = (line.end - line.start).coerceAtLeast(0L)
+                            val timingText = if (line.start > 0 || line.end > 0) {
+                                "${line.start}ms ~ ${line.end}ms (${lineDuration}ms)"
+                            } else {
+                                "0ms ~ 0ms"
+                            }
                             Text(
-                                text = "${line.start}ms ~ ${line.end}ms",
+                                text = timingText,
                                 fontSize = 10.sp,
                                 fontFamily = FontFamily.Monospace,
                                 color = if (isActive) colorScheme.primary.copy(alpha = 0.75f) else colorScheme.onSurface.copy(alpha = 0.28f),
                                 modifier = Modifier.padding(bottom = 3.dp),
                             )
+
                             val words = line.words
                             if (isActive && !words.isNullOrEmpty()) {
                                 val activeWordIndex by remember(words) {
@@ -260,12 +270,61 @@ internal fun ApiLyricPlayerView(
                                         )
                                     }
                                 }
+
+                                // Per-word timing strip migrated from SuperLyric
+                                Spacer(Modifier.height(8.dp))
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    words.forEachIndexed { wIdx, word ->
+                                        val wDuration = (word.end - word.start).coerceAtLeast(0L)
+                                        val isWordSinging = wIdx == activeWordIndex
+                                        val isWordSung = if (activeWordIndex >= 0) wIdx < activeWordIndex else currentPlayPos >= word.end
+
+                                        val stripBgColor = when {
+                                            isWordSinging -> colorScheme.primaryContainer
+                                            isWordSung -> colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                                            else -> Color.Transparent
+                                        }
+                                        val stripTextColor = when {
+                                            isWordSinging -> colorScheme.onPrimaryContainer
+                                            isWordSung -> colorScheme.onSecondaryContainer
+                                            else -> colorScheme.onSurfaceVariantSummary.copy(alpha = 0.7f)
+                                        }
+
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(4.dp))
+                                                .background(stripBgColor)
+                                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                                        ) {
+                                            Text(
+                                                text = word.text.trim(),
+                                                fontSize = 11.sp,
+                                                fontWeight = if (isWordSinging) FontWeight.Bold else FontWeight.Normal,
+                                                color = stripTextColor,
+                                            )
+                                            Text(
+                                                text = "${wDuration}ms",
+                                                fontSize = 9.sp,
+                                                fontFamily = FontFamily.Monospace,
+                                                fontWeight = FontWeight.Medium,
+                                                color = stripTextColor.copy(alpha = 0.85f),
+                                            )
+                                        }
+                                    }
+                                }
                             } else {
                                 Text(
                                     text = line.text,
                                     fontSize = if (isActive) 24.sp else 17.sp,
                                     fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
                                     color = if (isActive) colorScheme.primary else colorScheme.onSurface.copy(alpha = 0.38f),
+                                    textAlign = TextAlign.Start,
                                     lineHeight = if (isActive) 32.sp else 24.sp,
                                 )
                             }
@@ -303,7 +362,7 @@ internal fun ApiLyricPlayerView(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Icon(MiuixIcons.Music, contentDescription = null, tint = colorScheme.onPrimaryContainer, modifier = Modifier.size(14.dp))
+                            Icon(musicIcon, contentDescription = null, tint = colorScheme.onPrimaryContainer, modifier = Modifier.size(14.dp))
                             Text(stringResource(R.string.api_back_to_current_line), fontSize = 12.sp, fontWeight = FontWeight.Medium, color = colorScheme.onPrimaryContainer)
                         }
                     }
@@ -316,7 +375,7 @@ internal fun ApiLyricPlayerView(
                         modifier = Modifier.size(76.dp).clip(RoundedCornerShape(22.dp)).background(colorScheme.secondaryContainer),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(MiuixIcons.Music, contentDescription = "Music", tint = colorScheme.primary, modifier = Modifier.size(38.dp))
+                        Icon(musicIcon, contentDescription = "Music", tint = colorScheme.primary, modifier = Modifier.size(38.dp))
                     }
                     Spacer(Modifier.height(16.dp))
                     Text(stringResource(R.string.api_empty_lyrics_title), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = colorScheme.onSurface)

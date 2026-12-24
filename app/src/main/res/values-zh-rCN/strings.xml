@@ -65,7 +65,6 @@
 
     <!-- API Screen -->
     <string name="api_debug">API 调试</string>
-    <string name="api_debug_and_test">API 调试与测试</string>
     <string name="api_debug_pause_listen">暂停监听</string>
     <string name="api_debug_resume_listen">恢复监听</string>
     <string name="api_debug_injected_full_toast">已注入全量模拟歌词</string>
@@ -105,6 +104,8 @@
     <string name="api_current_line_detail">当前歌词句明细 [%s]</string>
     <string name="api_no_main_lyric">(无主歌词)</string>
     <string name="api_waiting_first_line">等待首句</string>
+    <string name="api_tag_trans">译</string>
+    <string name="api_tag_secondary">音</string>
     <plurals name="api_words_breakdown">
         <item quantity="other">逐字拆解（%1$d 词）：</item>
     </plurals>

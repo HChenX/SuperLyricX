@@ -4,41 +4,38 @@
     android:height="108dp"
     android:viewportWidth="228"
     android:viewportHeight="228">
+    <!-- Matches SuperLyric's generous adaptive-icon safe-zone margins -->
     <group
         android:pivotX="114"
         android:pivotY="114"
-        android:scaleX="1.14"
-        android:scaleY="1.14">
-        <!-- Signature rounded eighth-note shifted slightly left for balanced optical centering -->
-        <group android:translateX="-10">
+        android:scaleX="0.94"
+        android:scaleY="0.94">
+        <group android:translateX="-8">
             <path
                 android:fillColor="#FF141416"
                 android:pathData="M153.36,75.42v12.68c0,2.32-1.52,4.38-3.75,5.05l-29.51,8.94-.11,38.39c-2.77,27.58-45.43,25.79-41.99-5.99,1.62-14.94,21.48-22.2,33-13.5v-36.41c0-2.35,1.56-4.42,3.81-5.07l31.81-9.17c3.37-.97,6.74,1.56,6.74,5.07Z" />
         </group>
 
-        <!-- Woven rounded-capsule X nestled harmoniously in the pocket under the flag -->
-        <!-- Under-stroke arms with genuine transparent woven gap -->
+        <!-- Woven rounded-capsule X nestled cleanly under the note flag -->
         <path
-            android:pathData="M131,118 L136.2,125.2"
+            android:pathData="M132,118 L137.2,125.2"
             android:strokeColor="#FF141416"
             android:strokeLineCap="round"
             android:strokeWidth="10.5" />
         <path
-            android:pathData="M150.8,145.8 L156,153"
+            android:pathData="M151.8,145.8 L157,153"
             android:strokeColor="#FF141416"
             android:strokeLineCap="round"
             android:strokeWidth="10.5" />
-
-        <!-- Over-stroke diagonal with refined blue-to-violet gradient -->
         <path
-            android:pathData="M157,118 Q144,135 130,153"
+            android:pathData="M158,118 Q145,135 131,153"
             android:strokeLineCap="round"
             android:strokeWidth="10.5">
             <aapt:attr name="android:strokeColor">
                 <gradient
-                    android:endX="130"
+                    android:endX="131"
                     android:endY="153"
-                    android:startX="157"
+                    android:startX="158"
                     android:startY="118"
                     android:type="linear">
                     <item
