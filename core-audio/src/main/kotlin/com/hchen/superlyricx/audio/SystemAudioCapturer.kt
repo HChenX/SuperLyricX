@@ -303,27 +303,55 @@ object SystemAudioCapturer {
     ) : AudioPcmSource {
         private var shortBuf = ShortArray(1600)
 
+        @Volatile
+        private var closed = false
+
         override fun start(): Boolean = try {
-            record.startRecording()
-            record.recordingState == AudioRecord.RECORDSTATE_RECORDING
+            if (closed) false
+            else {
+                record.startRecording()
+                record.recordingState == AudioRecord.RECORDSTATE_RECORDING
+            }
         } catch (t: Throwable) {
             Host.get().log(HookConfig.LOG_W, TAG, "AudioRecord.startRecording failed", t)
             false
         }
 
         override fun read(dst: FloatArray, offset: Int, length: Int): Int {
+            if (closed) return -1
             if (shortBuf.size < length) {
                 shortBuf = ShortArray(length)
             }
-            val read = record.read(shortBuf, 0, length)
-            if (read <= 0) return read
-            for (i in 0 until read) {
-                dst[offset + i] = shortBuf[i] / 32768f
+            // Use READ_NON_BLOCKING with a bounded stall timeout so cancel()/track switches
+            // never hang a worker thread indefinitely inside native AudioRecord::read.
+            var stalledMs = 0
+            while (!closed) {
+                val read = try {
+                    record.read(shortBuf, 0, length, AudioRecord.READ_NON_BLOCKING)
+                } catch (_: Throwable) {
+                    return -1
+                }
+                if (read < 0) return read
+                if (read > 0) {
+                    for (i in 0 until read) {
+                        dst[offset + i] = shortBuf[i] / 32768f
+                    }
+                    return read
+                }
+                if (stalledMs >= MAX_STALL_MS) return -1
+                try {
+                    Thread.sleep(POLL_INTERVAL_MS)
+                } catch (_: InterruptedException) {
+                    return -1
+                }
+                stalledMs += POLL_INTERVAL_MS.toInt()
             }
-            return read
+            return -1
         }
 
         override fun close() {
+            if (closed) return
+            closed = true
             try {
                 if (record.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
                     record.stop()
@@ -338,6 +366,11 @@ object SystemAudioCapturer {
                 onCloseHook?.invoke()
             } catch (_: Throwable) {
             }
+        }
+
+        private companion object {
+            const val POLL_INTERVAL_MS = 15L
+            const val MAX_STALL_MS = 2_500
         }
     }
 }

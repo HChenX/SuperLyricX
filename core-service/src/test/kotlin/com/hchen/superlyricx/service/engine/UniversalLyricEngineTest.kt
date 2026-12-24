@@ -202,6 +202,7 @@ class UniversalLyricEngineTest {
                 override fun onStatusUpdated(snapshot: EngineStatusSnapshot) = Unit
             },
             executor = DirectExecutor(),
+            audioExecutor = DirectExecutor(),
         )
 
         val artHash = 0x12345678L

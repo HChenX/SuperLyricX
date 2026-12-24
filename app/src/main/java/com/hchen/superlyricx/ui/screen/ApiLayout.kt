@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -43,7 +44,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.hchen.superlyricx.R
-import com.hchen.superlyricx.ui.data.LocalGlassBackdrop
 import com.hchen.superlyricx.ui.data.LocalPagerState
 import com.hchen.superlyricx.ui.data.UIConstants
 import com.hchen.superlyricx.ui.effect.BgEffectBackground
@@ -201,6 +201,7 @@ fun ApiLayout(
 
     val backdrop = rememberBlurBackdrop()
     val barBackdrop = rememberBlurBackdrop()
+    val menuBackdrop = rememberBlurBackdrop()
     val collapsed by remember { derivedStateOf { scrollProgress >= 0.85f } }
     val blurActive by remember(barBackdrop) { derivedStateOf { barBackdrop != null && scrollProgress >= 0.85f } }
     val barColor = if (blurActive) Color.Transparent else if (collapsed) colorScheme.surface else Color.Transparent
@@ -214,142 +215,150 @@ fun ApiLayout(
     val allLyrics = state.lyric?.lines
     val currentIndex = state.index
 
-    val menuBackdrop = LocalGlassBackdrop.current ?: barBackdrop
-
     Box(modifier = modifier.fillMaxSize()) {
-        Scaffold(
-            modifier = Modifier.fillMaxSize(),
-            popupHost = {},
-            topBar = {
-                BlurredBar(backdrop = barBackdrop, blurEnabled = blurActive) {
-                    SmallTopAppBar(
-                        title = stringResource(R.string.api),
-                        scrollBehavior = scrollBehavior,
-                        color = barColor,
-                        titleColor = titleColor,
-                        defaultWindowInsetsPadding = false,
-                        actions = {
-                            GlassIconButton(
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
-                                    showDebugMenu = !showDebugMenu
-                                },
-                                backdrop = barBackdrop,
-                                modifier = Modifier
-                                    .padding(end = 12.dp)
-                                    .glassPopupAnchor(debugMenuAnchor, 20.dp),
-                            ) {
-                                Icon(
-                                    imageVector = tuneIcon,
-                                    contentDescription = stringResource(R.string.api_debug),
-                                    tint = colorScheme.onSurface,
-                                    modifier = Modifier.glassPopupAnchorContent(debugMenuAnchor),
-                                )
-                            }
-                        },
-                    )
-                }
-            },
-        ) { pv ->
-            val topBarPadding = pv.calculateTopPadding()
-            val spacerHeightDp by remember(viewportHeightDp, topBarPadding) {
-                derivedStateOf {
-                    val total = viewportHeightDp - paddingValues.calculateBottomPadding()
-                    (total - topBarPadding - 110.dp).coerceAtLeast(100.dp)
-                }
-            }
-            val isPanelCollapsed by remember { derivedStateOf { scrollProgress <= 0.01f } }
-
-            Box(modifier = if (barBackdrop != null) Modifier.layerBackdrop(barBackdrop) else Modifier) {
-                BgEffectBackground(
-                    dynamicBackground = isApiPageVisible,
-                    isOs3Effect = true,
-                    effectTheme = BgEffectTheme.SUNSET,
-                    isFullSize = false,
-                    modifier = Modifier.fillMaxSize(),
-                    bgModifier = if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier,
-                    alpha = { 1f - scrollProgress },
-                ) {
-                    val lyricAlpha = (1f - scrollProgress * 1.8f).coerceIn(0f, 1f)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = topBarPadding)
-                            .height(spacerHeightDp)
-                            .padding(horizontal = 24.dp)
-                            .zIndex(if (isPanelCollapsed) 1f else 0f)
-                            .graphicsLayer {
-                                alpha = lyricAlpha
-                                scaleX = 1f - (scrollProgress * 0.05f)
-                                scaleY = 1f - (scrollProgress * 0.05f)
-                            }
-                    ) {
-                        ApiLyricPlayerView(
-                            state = state,
-                            currentIndex = currentIndex,
-                            allLyrics = allLyrics,
-                            paused = paused,
-                            isPageVisible = isApiPageVisible,
+        // Record pageBackdrop ONLY around the page + top bar (strictly excluding GlassIconDropdownMenu)
+        // so the glass dropdown samples the live page without self-sampling into transparency.
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(if (menuBackdrop != null) Modifier.layerBackdrop(menuBackdrop) else Modifier)
+        ) {
+            Scaffold(
+                modifier = Modifier.fillMaxSize(),
+                popupHost = {},
+                topBar = {
+                    BlurredBar(backdrop = barBackdrop, blurEnabled = blurActive) {
+                        SmallTopAppBar(
+                            title = stringResource(R.string.api),
+                            scrollBehavior = scrollBehavior,
+                            color = barColor,
+                            titleColor = titleColor,
+                            defaultWindowInsetsPadding = false,
                         )
                     }
+                },
+            ) { pv ->
+                val topBarPadding = pv.calculateTopPadding()
+                val spacerHeightDp by remember(viewportHeightDp, topBarPadding) {
+                    derivedStateOf {
+                        val total = viewportHeightDp - paddingValues.calculateBottomPadding()
+                        (total - topBarPadding - 110.dp).coerceAtLeast(100.dp)
+                    }
+                }
+                val isPanelCollapsed by remember { derivedStateOf { scrollProgress <= 0.01f } }
 
-                    LazyColumn(
-                        state = lazyListState,
-                        contentPadding = PaddingValues(top = topBarPadding, bottom = paddingValues.calculateBottomPadding() + 24.dp),
-                        modifier = Modifier.fillMaxSize().scrollEndHaptic().overScrollVertical(),
-                        overscrollEffect = null,
+                Box(modifier = if (barBackdrop != null) Modifier.layerBackdrop(barBackdrop) else Modifier) {
+                    BgEffectBackground(
+                        dynamicBackground = isApiPageVisible,
+                        isOs3Effect = true,
+                        effectTheme = BgEffectTheme.SUNSET,
+                        isFullSize = false,
+                        modifier = Modifier.fillMaxSize(),
+                        bgModifier = if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier,
+                        alpha = { 1f - scrollProgress },
                     ) {
-                        item(key = "panelSpacer") {
-                            Spacer(Modifier.fillMaxWidth().height(spacerHeightDp))
-                        }
-                        item(key = "panelContent") {
-                            val panelBgAlpha = ((scrollProgress - 0.04f) / 0.20f).coerceIn(0f, 1f)
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = viewportHeightDp - topBarPadding)
-                                    .background(
-                                        if (panelBgAlpha > 0f) colorScheme.surface.copy(alpha = panelBgAlpha * 0.95f) else Color.Transparent,
-                                        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-                                    )
-                                    .padding(top = if (panelBgAlpha > 0f) 4.dp else 0.dp)
-                            ) {
-                                Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Spacer(Modifier.height(10.dp))
-                                    Box(
-                                        modifier = Modifier
-                                            .width(36.dp)
-                                            .height(4.dp)
-                                            .clip(RoundedCornerShape(2.dp))
-                                            .background(colorScheme.onSurfaceVariantSummary.copy(alpha = 0.4f))
-                                    )
-                                    Spacer(Modifier.height(10.dp))
+                        val lyricAlpha = (1f - scrollProgress * 1.8f).coerceIn(0f, 1f)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = topBarPadding)
+                                .height(spacerHeightDp)
+                                .padding(horizontal = 24.dp)
+                                .zIndex(if (isPanelCollapsed) 1f else 0f)
+                                .graphicsLayer {
+                                    alpha = lyricAlpha
+                                    scaleX = 1f - (scrollProgress * 0.05f)
+                                    scaleY = 1f - (scrollProgress * 0.05f)
                                 }
-                                ApiPanelPeekHeader(
-                                    state = state,
-                                    paused = paused,
-                                    backdrop = backdrop,
-                                    cardBlend = cardBlend,
-                                    onClick = {
-                                        scope.launch {
-                                            lazyListState.animateScrollToItem(if (lazyListState.firstVisibleItemIndex == 0) 1 else 0)
-                                        }
-                                    },
-                                )
-                                Spacer(Modifier.height(12.dp))
-                                ApiMonitorSummaryCard(state = state, backdrop = backdrop, cardBlend = cardBlend)
-                                Spacer(Modifier.height(12.dp))
-                                ApiMediaMetadataCard(state = state, backdrop = backdrop, cardBlend = cardBlend)
-                                Spacer(Modifier.height(12.dp))
-                                ApiCurrentLineCard(state = state, backdrop = backdrop, cardBlend = cardBlend)
-                                if (!allLyrics.isNullOrEmpty()) {
+                        ) {
+                            ApiLyricPlayerView(
+                                state = state,
+                                currentIndex = currentIndex,
+                                allLyrics = allLyrics,
+                                paused = paused,
+                                isPageVisible = isApiPageVisible,
+                            )
+                        }
+
+                        LazyColumn(
+                            state = lazyListState,
+                            contentPadding = PaddingValues(top = topBarPadding, bottom = paddingValues.calculateBottomPadding() + 24.dp),
+                            modifier = Modifier.fillMaxSize().scrollEndHaptic().overScrollVertical(),
+                            overscrollEffect = null,
+                        ) {
+                            item(key = "panelSpacer") {
+                                Spacer(Modifier.fillMaxWidth().height(spacerHeightDp))
+                            }
+                            item(key = "panelContent") {
+                                val panelBgAlpha = ((scrollProgress - 0.04f) / 0.20f).coerceIn(0f, 1f)
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = viewportHeightDp - topBarPadding)
+                                        .background(
+                                            if (panelBgAlpha > 0f) colorScheme.surface.copy(alpha = panelBgAlpha * 0.95f) else Color.Transparent,
+                                            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                                        )
+                                        .padding(top = if (panelBgAlpha > 0f) 4.dp else 0.dp)
+                                ) {
+                                    Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Spacer(Modifier.height(10.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .width(36.dp)
+                                                .height(4.dp)
+                                                .clip(RoundedCornerShape(2.dp))
+                                                .background(colorScheme.onSurfaceVariantSummary.copy(alpha = 0.4f))
+                                        )
+                                        Spacer(Modifier.height(10.dp))
+                                    }
+                                    ApiPanelPeekHeader(
+                                        state = state,
+                                        paused = paused,
+                                        backdrop = backdrop,
+                                        cardBlend = cardBlend,
+                                        onClick = {
+                                            scope.launch {
+                                                lazyListState.animateScrollToItem(if (lazyListState.firstVisibleItemIndex == 0) 1 else 0)
+                                            }
+                                        },
+                                    )
                                     Spacer(Modifier.height(12.dp))
-                                    ApiAllLyricsOverviewCard(allLyrics = allLyrics, currentIndex = currentIndex, backdrop = backdrop, cardBlend = cardBlend)
+                                    ApiMonitorSummaryCard(state = state, backdrop = backdrop, cardBlend = cardBlend)
+                                    Spacer(Modifier.height(12.dp))
+                                    ApiMediaMetadataCard(state = state, backdrop = backdrop, cardBlend = cardBlend)
+                                    Spacer(Modifier.height(12.dp))
+                                    ApiCurrentLineCard(state = state, backdrop = backdrop, cardBlend = cardBlend)
+                                    if (!allLyrics.isNullOrEmpty()) {
+                                        Spacer(Modifier.height(12.dp))
+                                        ApiAllLyricsOverviewCard(allLyrics = allLyrics, currentIndex = currentIndex, backdrop = backdrop, cardBlend = cardBlend)
+                                    }
                                 }
                             }
                         }
                     }
                 }
+            }
+
+            // Placed outside SmallTopAppBar/BlurredBar so GlassIconButton's floating shadow is never clipped.
+            GlassIconButton(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                    showDebugMenu = !showDebugMenu
+                },
+                backdrop = barBackdrop,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(top = 6.dp, end = 12.dp)
+                    .glassPopupAnchor(debugMenuAnchor, 20.dp),
+            ) {
+                Icon(
+                    imageVector = tuneIcon,
+                    contentDescription = stringResource(R.string.api_debug),
+                    tint = colorScheme.onSurface,
+                    modifier = Modifier.glassPopupAnchorContent(debugMenuAnchor),
+                )
             }
         }
 

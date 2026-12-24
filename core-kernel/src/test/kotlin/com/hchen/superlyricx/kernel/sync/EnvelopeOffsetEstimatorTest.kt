@@ -87,4 +87,33 @@ class EnvelopeOffsetEstimatorTest {
         assertFalse(estimate.accepted, "Periodic multi-peak correlation should be rejected: $estimate")
         assertEquals(0L, estimate.offsetMs)
     }
+
+    @Test
+    fun `rejects continuous back-to-back lyrics shifted into intro edge`() {
+        val sampleRate = 16_000
+        val pcm = FloatArray(sampleRate * 6) { i ->
+            val tMs = (i * 1000L) / sampleRate
+            // Ramp vocal energy partway through window (simulating singing louder in chorus)
+            val amp = if (tMs < 2_000L) 0.1 else 0.7
+            (amp * sin(2.0 * PI * 900.0 * i / sampleRate)).toFloat()
+        }
+        // Back-to-back normalized lines with zero gap between them (like QRC/KRC body)
+        val doc = LyricDoc(
+            lines = listOf(
+                LyricLine(startMs = 16_523L, endMs = 23_627L, text = "Line A"),
+                LyricLine(startMs = 23_627L, endMs = 30_763L, text = "Line B"),
+                LyricLine(startMs = 30_763L, endMs = 38_000L, text = "Line C"),
+            ),
+            durationMs = 232_000L,
+        )
+        val estimate = EnvelopeOffsetEstimator.estimate(
+            pcmMono = pcm,
+            sampleRate = sampleRate,
+            windowStartMs = 21_000L,
+            doc = doc,
+            maxShiftMs = 8_000L,
+        )
+        assertFalse(estimate.accepted, "Intro-edge shift on continuous lyrics must be rejected: $estimate")
+        assertEquals(0L, estimate.offsetMs)
+    }
 }

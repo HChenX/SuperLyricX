@@ -63,11 +63,22 @@ class ProgressiveCaptureController(
     private val activeEpoch = AtomicLong(0L)
     private val active = AtomicBoolean(false)
 
+    @Volatile
+    private var activeSource: AudioPcmSource? = null
+
     val isCapturing: Boolean get() = active.get()
 
     fun cancel(newEpoch: Long) {
         activeEpoch.set(newEpoch)
         active.set(false)
+        val current = activeSource
+        activeSource = null
+        if (current != null) {
+            try {
+                current.close()
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     /**
@@ -90,6 +101,7 @@ class ProgressiveCaptureController(
             source.close()
             return false
         }
+        activeSource = source
 
         val maxWindowMs = windowMilestonesMs.maxOrNull() ?: 8_000L
         val ring = PcmRingBuffer(((maxWindowMs * sampleRate) / 1000L).toInt().coerceAtLeast(sampleRate))
@@ -158,6 +170,7 @@ class ProgressiveCaptureController(
             }
         } finally {
             ring.clear()
+            activeSource = null
             active.set(false)
             try {
                 source.close()

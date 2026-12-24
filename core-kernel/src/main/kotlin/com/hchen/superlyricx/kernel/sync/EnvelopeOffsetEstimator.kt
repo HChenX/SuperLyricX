@@ -29,9 +29,13 @@ object EnvelopeOffsetEstimator {
 
     const val DEFAULT_SAMPLE_RATE = 16_000
     const val FRAME_MS = 50
-    const val DEFAULT_MAX_SHIFT_MS = 8_000L
-    const val MIN_CORRELATION = 0.25
-    const val MIN_PROMINENCE_RATIO = 1.25
+    const val DEFAULT_MAX_SHIFT_MS = 2_500L
+    const val MIN_CORRELATION = 0.50
+    const val MIN_PROMINENCE_RATIO = 1.50
+    private const val MIN_DUTY_CYCLE = 0.20
+    private const val MAX_DUTY_CYCLE = 0.80
+    private const val MIN_TRANSITIONS = 2
+    private const val MIN_GAIN_OVER_ZERO = 0.15
     private const val PEAK_EXCLUSION_FRAMES = 15 // +/- 750ms around primary peak
 
     /**
@@ -70,11 +74,30 @@ object EnvelopeOffsetEstimator {
         val maxLagFrames = (maxShiftMs / FRAME_MS).toInt().coerceAtLeast(1)
         val lagCount = 2 * maxLagFrames + 1
         val correlations = DoubleArray(lagCount)
+        val validCurve = BooleanArray(lagCount)
 
         for (lagIdx in 0 until lagCount) {
             val lagFrames = lagIdx - maxLagFrames
             val shiftMs = lagFrames.toLong() * FRAME_MS
             val lyricCurve = buildLyricActivityCurve(doc, windowStartMs + shiftMs, frameCount)
+
+            var activeFrames = 0
+            var transitions = 0
+            for (i in 0 until frameCount) {
+                if (lyricCurve[i] > 0.5) activeFrames++
+                if (i > 0 && (lyricCurve[i] > 0.5) != (lyricCurve[i - 1] > 0.5)) {
+                    transitions++
+                }
+            }
+            val dutyCycle = activeFrames.toDouble() / frameCount
+            // Require genuine vocal/silence contrast (>= 2 edges & balanced duty cycle) so shifting
+            // continuous back-to-back lyric lines into an intro boundary can never fabricate a peak.
+            if (transitions < MIN_TRANSITIONS || dutyCycle < MIN_DUTY_CYCLE || dutyCycle > MAX_DUTY_CYCLE) {
+                correlations[lagIdx] = 0.0
+                validCurve[lagIdx] = false
+                continue
+            }
+            validCurve[lagIdx] = true
 
             val lyricMean = lyricCurve.average()
             var num = 0.0
@@ -94,6 +117,7 @@ object EnvelopeOffsetEstimator {
         var bestIdx = -1
         var bestVal = Double.NEGATIVE_INFINITY
         for (i in correlations.indices) {
+            if (!validCurve[i]) continue
             if (correlations[i] > bestVal) {
                 bestVal = correlations[i]
                 bestIdx = i
@@ -105,7 +129,7 @@ object EnvelopeOffsetEstimator {
 
         var secondBest = 0.0
         for (i in correlations.indices) {
-            if (abs(i - bestIdx) <= PEAK_EXCLUSION_FRAMES) continue
+            if (!validCurve[i] || abs(i - bestIdx) <= PEAK_EXCLUSION_FRAMES) continue
             if (correlations[i] > secondBest) {
                 secondBest = correlations[i]
             }
@@ -119,7 +143,9 @@ object EnvelopeOffsetEstimator {
 
         val lagFrames = bestIdx - maxLagFrames
         val estimatedOffsetMs = lagFrames.toLong() * FRAME_MS
-        val accepted = bestVal >= minCorrelation && prominence >= minProminenceRatio
+        val zeroShiftCorr = if (validCurve[maxLagFrames]) correlations[maxLagFrames] else 0.0
+        val clearlyBeatsZero = estimatedOffsetMs == 0L || bestVal >= zeroShiftCorr + MIN_GAIN_OVER_ZERO
+        val accepted = bestVal >= minCorrelation && prominence >= minProminenceRatio && clearlyBeatsZero
 
         return OffsetEstimate(
             offsetMs = if (accepted) estimatedOffsetMs else 0L,

@@ -27,6 +27,7 @@ import com.hchen.superlyricx.service.config.SlxLog
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
 
 /**
  * Universal zero-app-specific lyric resolution engine.
@@ -50,7 +51,10 @@ class UniversalLyricEngine @JvmOverloads constructor(
     private val callback: Callback,
     private val wallClockMs: () -> Long = System::currentTimeMillis,
     private val executor: ExecutorService = Executors.newFixedThreadPool(2) { r ->
-        Thread(r, "SLX-Engine").apply { isDaemon = true }
+        Thread(r, "SLX-Fetch").apply { isDaemon = true }
+    },
+    private val audioExecutor: ExecutorService = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "SLX-Audio").apply { isDaemon = true }
     },
 ) {
     interface Callback {
@@ -69,6 +73,9 @@ class UniversalLyricEngine @JvmOverloads constructor(
     private val epochSeq = AtomicLong(0L)
 
     @Volatile
+    private var activeCalibrationController: ProgressiveCaptureController? = null
+
+    @Volatile
     private var activePackage: String = ""
 
     @Volatile
@@ -82,9 +89,15 @@ class UniversalLyricEngine @JvmOverloads constructor(
 
     fun currentStatus(): EngineStatusSnapshot = currentStatus
 
+    private fun cancelAllCaptures(nextEpoch: Long) {
+        captureController.cancel(nextEpoch)
+        activeCalibrationController?.cancel(nextEpoch)
+        activeCalibrationController = null
+    }
+
     fun onNativePublisherActive(packageName: String, title: String, artist: String) {
         val nextEpoch = epochSeq.incrementAndGet()
-        captureController.cancel(nextEpoch)
+        cancelAllCaptures(nextEpoch)
         activePackage = packageName
         lastMatchedIdentity = null
         lastMatchedDoc = null
@@ -106,7 +119,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
     fun onPlaybackPausedOrStopped(packageName: String) {
         if (activePackage == packageName) {
             val nextEpoch = epochSeq.incrementAndGet()
-            captureController.cancel(nextEpoch)
+            cancelAllCaptures(nextEpoch)
         }
     }
 
@@ -114,7 +127,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
         cleaner.reset(packageName)
         if (activePackage == packageName) {
             val nextEpoch = epochSeq.incrementAndGet()
-            captureController.cancel(nextEpoch)
+            cancelAllCaptures(nextEpoch)
             activePackage = ""
             lastMatchedIdentity = null
             lastMatchedDoc = null
@@ -134,7 +147,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
         val switchedPackage = activePackage != pkg
         if (switchedPackage || cleaned.trackChanged) {
             val epoch = epochSeq.incrementAndGet()
-            captureController.cancel(epoch)
+            cancelAllCaptures(epoch)
             activePackage = pkg
             lastMatchedIdentity = null
             lastMatchedDoc = null
@@ -152,7 +165,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
         // Same track, but pollution was just detected on a later frame -> upgrade to audio fingerprinting.
         if (cleaned.pollutionDetected && !currentStatus.pollutionDetected) {
             val epoch = epochSeq.incrementAndGet()
-            captureController.cancel(epoch)
+            cancelAllCaptures(epoch)
             SlxLog.i(SlxLog.DIAG_TAG, "Bluetooth lyric pollution detected for $pkg; launching audio recognition")
             triggerAudioRecognition(epoch, cleaned, snapshot.artHash, existingDoc = lastMatchedDoc)
         }
@@ -289,7 +302,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
             )
         )
 
-        executor.execute {
+        audioExecutor.execute {
             if (epochSeq.get() != epoch || callback.isNativePublisher(pkg) || !callback.isPlaying(pkg)) return@execute
             val uid = callback.uidForPackage(pkg)
             val source = audioSourceFactory(uid)
@@ -464,7 +477,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
         cleaned: CleanedMetadata,
         doc: LyricDoc,
     ) {
-        executor.execute {
+        audioExecutor.execute {
             if (epochSeq.get() != epoch || callback.isNativePublisher(pkg)) return@execute
             // Wait briefly if playback is still buffering right after a track switch.
             var waited = 0
@@ -490,90 +503,113 @@ class UniversalLyricEngine @JvmOverloads constructor(
             val useRecognition = settings.recognitionMode != RecognitionEngineMode.OFF
             val milestones = if (useRecognition) longArrayOf(3_500L, 6_000L) else longArrayOf(6_000L)
             val calController = ProgressiveCaptureController(windowMilestonesMs = milestones)
+            activeCalibrationController = calController
             var calibrated = false
 
-            calController.capture(
-                epoch = epoch,
-                source = source,
-                playbackPositionProvider = { callback.currentPlaybackPositionMs(pkg) },
-            ) { window ->
-                if (epochSeq.get() != epoch || callback.isNativePublisher(pkg)) return@capture true
+            try {
+                calController.capture(
+                    epoch = epoch,
+                    source = source,
+                    playbackPositionProvider = { callback.currentPlaybackPositionMs(pkg) },
+                ) { window ->
+                    if (epochSeq.get() != epoch || callback.isNativePublisher(pkg)) return@capture true
 
-                // Stage A: millisecond-accurate offset via live audio fingerprint recognition
-                if (useRecognition) {
-                    val bundle = AudioFingerprintEngine.extract(
-                        pcmMono = window.pcmMono,
-                        sampleRate = window.sampleRate,
-                        includeShazam = settings.recognitionMode != RecognitionEngineMode.NETEASE_AFP,
-                        includeNeteaseAfp = settings.recognitionMode != RecognitionEngineMode.SHAZAM,
-                    )
-                    if (bundle != null) {
-                        val req = RecognitionRequest(
-                            pcmMono16k = window.pcmMono,
+                    // Stage A: millisecond-accurate offset via live audio fingerprint recognition
+                    if (useRecognition) {
+                        val bundle = AudioFingerprintEngine.extract(
+                            pcmMono = window.pcmMono,
                             sampleRate = window.sampleRate,
-                            bundle = bundle,
-                            capturedPlaybackPositionMs = window.windowStartPlaybackPosMs,
-                            captureStartWallMs = window.captureWallMs,
-                            cacheKey = null,
+                            includeShazam = settings.recognitionMode != RecognitionEngineMode.NETEASE_AFP,
+                            includeNeteaseAfp = settings.recognitionMode != RecognitionEngineMode.SHAZAM,
                         )
-                        val rec = recognitionOrchestrator.recognize(
-                            mode = settings.recognitionMode,
-                            request = req,
-                            allowCache = false,
-                        ) { epochSeq.get() != epoch }
-                        val matchOffset = rec?.matchOffsetMs
-                        if (rec != null && matchOffset != null) {
-                            val titleSim = LyricScorer.calculateTitleSimilarity(cleaned.title, rec.title)
-                            SlxLog.d(
-                                SlxLog.DIAG_TAG,
-                                "Offset calibration recognition (${rec.providerName}): rec=\"${rec.title}\"" +
-                                    " titleSim=$titleSim matchOffset=${matchOffset}ms" +
-                                    " windowStart=${window.windowStartPlaybackPosMs}ms",
+                        if (bundle != null) {
+                            val req = RecognitionRequest(
+                                pcmMono16k = window.pcmMono,
+                                sampleRate = window.sampleRate,
+                                bundle = bundle,
+                                capturedPlaybackPositionMs = window.windowStartPlaybackPosMs,
+                                captureStartWallMs = window.captureWallMs,
+                                cacheKey = null,
                             )
-                            if (titleSim >= 0.45 || cleaned.title.isBlank()) {
-                                val rawOffset = matchOffset - window.windowStartPlaybackPosMs
-                                val smoothed = offsetSmoother.update(rawOffset, highConfidence = true)
-                                if (smoothed != null && epochSeq.get() == epoch && !callback.isNativePublisher(pkg)) {
-                                    calibrated = true
-                                    callback.onEngineOffsetCalibrated(pkg, smoothed)
-                                    publishStatus(currentStatus.copy(offsetMs = smoothed, updatedAtMs = wallClockMs()))
-                                    return@capture true
+                            val rec = recognitionOrchestrator.recognize(
+                                mode = settings.recognitionMode,
+                                request = req,
+                                allowCache = false,
+                            ) { epochSeq.get() != epoch }
+                            val matchOffset = rec?.matchOffsetMs
+                            if (rec != null && matchOffset != null) {
+                                val titleSim = LyricScorer.calculateTitleSimilarity(cleaned.title, rec.title)
+                                SlxLog.d(
+                                    SlxLog.DIAG_TAG,
+                                    "Offset calibration recognition (${rec.providerName}): rec=\"${rec.title}\"" +
+                                        " titleSim=$titleSim matchOffset=${matchOffset}ms" +
+                                        " windowStart=${window.windowStartPlaybackPosMs}ms",
+                                )
+                                if (titleSim >= 0.65 || cleaned.title.isBlank()) {
+                                    val rawOffset = matchOffset - window.windowStartPlaybackPosMs
+                                    if (abs(rawOffset) < 250L) {
+                                        calibrated = true
+                                        return@capture true
+                                    }
+                                    if (abs(rawOffset) <= MAX_FINGERPRINT_CALIBRATION_OFFSET_MS) {
+                                        val smoothed = offsetSmoother.update(rawOffset, highConfidence = true)
+                                        if (smoothed != null && epochSeq.get() == epoch && !callback.isNativePublisher(pkg)) {
+                                            calibrated = true
+                                            callback.onEngineOffsetCalibrated(pkg, smoothed)
+                                            publishStatus(currentStatus.copy(offsetMs = smoothed, updatedAtMs = wallClockMs()))
+                                            return@capture true
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
-                }
 
-                // Stage B: vocal-band envelope 1D cross-correlation fallback on the longest window
-                if (window.stageIndex == milestones.lastIndex) {
-                    val est = EnvelopeOffsetEstimator.estimate(
-                        pcmMono = window.pcmMono,
-                        sampleRate = window.sampleRate,
-                        windowStartMs = window.windowStartPlaybackPosMs,
-                        doc = doc,
-                    )
-                    SlxLog.d(
-                        SlxLog.DIAG_TAG,
-                        "Envelope offset estimate: accepted=${est.accepted} offsetMs=${est.offsetMs}" +
-                            " corr=${"%.3f".format(est.peakCorrelation)} prom=${"%.2f".format(est.prominenceRatio)}" +
-                            " windowStart=${window.windowStartPlaybackPosMs}ms",
-                    )
-                    if (est.accepted && epochSeq.get() == epoch && !callback.isNativePublisher(pkg)) {
-                        val smoothed = offsetSmoother.update(est.offsetMs, highConfidence = false)
-                        if (smoothed != null) {
-                            calibrated = true
-                            callback.onEngineOffsetCalibrated(pkg, smoothed)
-                            publishStatus(currentStatus.copy(offsetMs = smoothed, updatedAtMs = wallClockMs()))
+                    // Stage B: strict vocal-band envelope 1D cross-correlation fallback on the longest window
+                    if (window.stageIndex == milestones.lastIndex) {
+                        val est = EnvelopeOffsetEstimator.estimate(
+                            pcmMono = window.pcmMono,
+                            sampleRate = window.sampleRate,
+                            windowStartMs = window.windowStartPlaybackPosMs,
+                            doc = doc,
+                            maxShiftMs = EnvelopeOffsetEstimator.DEFAULT_MAX_SHIFT_MS,
+                        )
+                        SlxLog.d(
+                            SlxLog.DIAG_TAG,
+                            "Envelope offset estimate: accepted=${est.accepted} offsetMs=${est.offsetMs}" +
+                                " corr=${"%.3f".format(est.peakCorrelation)} prom=${"%.2f".format(est.prominenceRatio)}" +
+                                " windowStart=${window.windowStartPlaybackPosMs}ms",
+                        )
+                        if (est.accepted &&
+                            abs(est.offsetMs) in MIN_ENVELOPE_CALIBRATION_OFFSET_MS..EnvelopeOffsetEstimator.DEFAULT_MAX_SHIFT_MS &&
+                            epochSeq.get() == epoch &&
+                            !callback.isNativePublisher(pkg)
+                        ) {
+                            val smoothed = offsetSmoother.update(est.offsetMs, highConfidence = false)
+                            if (smoothed != null) {
+                                calibrated = true
+                                callback.onEngineOffsetCalibrated(pkg, smoothed)
+                                publishStatus(currentStatus.copy(offsetMs = smoothed, updatedAtMs = wallClockMs()))
+                            }
                         }
+                        return@capture true
                     }
-                    return@capture true
+                    false
                 }
-                false
+            } finally {
+                if (activeCalibrationController === calController) {
+                    activeCalibrationController = null
+                }
             }
             if (!calibrated) {
                 SlxLog.d(SlxLog.DIAG_TAG, "Offset calibration finished without confident lock for pkg=$pkg")
             }
         }
+    }
+
+    private companion object {
+        const val MAX_FINGERPRINT_CALIBRATION_OFFSET_MS = 12_000L
+        const val MIN_ENVELOPE_CALIBRATION_OFFSET_MS = 300L
     }
 
     private fun publishStatus(snapshot: EngineStatusSnapshot) {
