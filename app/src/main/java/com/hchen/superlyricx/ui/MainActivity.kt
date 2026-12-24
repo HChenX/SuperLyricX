@@ -68,13 +68,13 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.HorizontalSplit
 import top.yukonga.miuix.kmp.icon.extended.Info
 import top.yukonga.miuix.kmp.icon.extended.Music
+import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.theme.ThemeController
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
-import top.yukonga.miuix.kmp.window.WindowDialog
 
 class MainActivity : ComponentActivity() {
 
@@ -93,6 +93,7 @@ class MainActivity : ComponentActivity() {
     private fun App() {
         val pagerState = rememberPagerState(pageCount = { UIConstants.PAGE_COUNT })
         val coroutineScope = rememberCoroutineScope()
+        val themeController = remember { ThemeController(ColorSchemeMode.System) }
         val handlePagerChange: (Boolean, Int) -> Unit = remember(pagerState, coroutineScope) {
             { isWideScreen, page ->
                 coroutineScope.launch {
@@ -112,28 +113,18 @@ class MainActivity : ComponentActivity() {
             LocalPagerState provides pagerState,
             LocalHandlePagerChange provides handlePagerChange,
         ) {
-            MiuixTheme(controller = ThemeController(ColorSchemeMode.System)) {
+            MiuixTheme(controller = themeController) {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val isWideScreen = UIConstants.isWideScreen(maxWidth.value, maxHeight.value)
-                    if (isWideScreen) WideScreenLayout() else CompactScreenLayout()
-                }
-
-                val haptic = LocalHapticFeedback.current
-                WindowDialog(
-                    show = showUnavailable,
-                    title = stringResource(R.string.warn),
-                    summary = stringResource(R.string.service_unavailable),
-                    onDismissRequest = { showUnavailable = false },
-                ) {
-                    Row(horizontalArrangement = Arrangement.Absolute.SpaceBetween) {
-                        TextButton(
-                            text = stringResource(android.R.string.ok),
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                                showUnavailable = false
-                            },
-                            modifier = Modifier.weight(1f),
-                            colors = ButtonDefaults.textButtonColorsPrimary(),
+                    if (isWideScreen) {
+                        WideScreenLayout(
+                            showUnavailable = showUnavailable,
+                            onDismissUnavailable = { showUnavailable = false },
+                        )
+                    } else {
+                        CompactScreenLayout(
+                            showUnavailable = showUnavailable,
+                            onDismissUnavailable = { showUnavailable = false },
                         )
                     }
                 }
@@ -142,7 +133,11 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun CompactScreenLayout(modifier: Modifier = Modifier) {
+    private fun CompactScreenLayout(
+        showUnavailable: Boolean,
+        onDismissUnavailable: () -> Unit,
+        modifier: Modifier = Modifier,
+    ) {
         val pagerState = LocalPagerState.current
         val handlePagerChange = LocalHandlePagerChange.current
         val backdrop = rememberBlurBackdrop()
@@ -177,11 +172,19 @@ class MainActivity : ComponentActivity() {
                     isWideScreen = false,
                 )
             }
+            ServiceUnavailableDialog(
+                show = showUnavailable,
+                onDismiss = onDismissUnavailable,
+            )
         }
     }
 
     @Composable
-    private fun WideScreenLayout(modifier: Modifier = Modifier) {
+    private fun WideScreenLayout(
+        showUnavailable: Boolean,
+        onDismissUnavailable: () -> Unit,
+        modifier: Modifier = Modifier,
+    ) {
         val windowWidth = LocalWindowInfo.current.containerSize.width
         var weight by remember(windowWidth) { mutableFloatStateOf(0.25f) }
         val dragState = rememberDraggableState { delta ->
@@ -251,6 +254,36 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                 }
+            }
+            ServiceUnavailableDialog(
+                show = showUnavailable,
+                onDismiss = onDismissUnavailable,
+            )
+        }
+    }
+
+    @Composable
+    private fun ServiceUnavailableDialog(
+        show: Boolean,
+        onDismiss: () -> Unit,
+    ) {
+        val haptic = LocalHapticFeedback.current
+        OverlayDialog(
+            show = show,
+            title = stringResource(R.string.warn),
+            summary = stringResource(R.string.service_unavailable),
+            onDismissRequest = onDismiss,
+        ) {
+            Row(horizontalArrangement = Arrangement.Absolute.SpaceBetween) {
+                TextButton(
+                    text = stringResource(android.R.string.ok),
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                        onDismiss()
+                    },
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                )
             }
         }
     }

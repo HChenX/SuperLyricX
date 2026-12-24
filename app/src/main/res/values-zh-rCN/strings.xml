@@ -66,9 +66,8 @@
     <!-- API Screen -->
     <string name="api_debug">API 调试</string>
     <string name="api_debug_and_test">API 调试与测试</string>
-    <string name="api_debug_pause_listen">暂停接收监听</string>
-    <string name="api_debug_pause_listen_summary_paused">已暂停新包接收，保持当前画面</string>
-    <string name="api_debug_pause_listen_summary_running">正常监听实时歌词推送中</string>
+    <string name="api_debug_pause_listen">暂停监听</string>
+    <string name="api_debug_resume_listen">恢复监听</string>
     <string name="api_debug_injected_full_toast">已注入全量模拟歌词</string>
     <string name="api_debug_injected_stop_toast">已发送停止事件</string>
     <string name="api_debug_pull_success">已成功拉取最新歌词包</string>

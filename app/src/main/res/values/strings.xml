@@ -66,9 +66,8 @@
     <!-- API Screen -->
     <string name="api_debug">API Debug</string>
     <string name="api_debug_and_test">API Debug &amp; Test</string>
-    <string name="api_debug_pause_listen">Pause Reception</string>
-    <string name="api_debug_pause_listen_summary_paused">Packet reception paused, keeping current view</string>
-    <string name="api_debug_pause_listen_summary_running">Listening for real-time lyrics stream</string>
+    <string name="api_debug_pause_listen">Pause</string>
+    <string name="api_debug_resume_listen">Resume</string>
     <string name="api_debug_injected_full_toast">Full mock lyrics injected</string>
     <string name="api_debug_injected_stop_toast">Stop event injected</string>
     <string name="api_debug_pull_success">Successfully pulled latest lyric packet</string>

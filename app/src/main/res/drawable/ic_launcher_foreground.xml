@@ -1,20 +1,54 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="228"
     android:viewportHeight="228">
-    <!-- Signature music note shifted slightly left-up to balance the X emblem -->
     <group
-        android:scaleX="0.92"
-        android:scaleY="0.92"
-        android:translateX="-2"
-        android:translateY="6">
+        android:pivotX="114"
+        android:pivotY="114"
+        android:scaleX="1.14"
+        android:scaleY="1.14">
+        <!-- Signature rounded eighth-note shifted slightly left for balanced optical centering -->
+        <group android:translateX="-10">
+            <path
+                android:fillColor="#FF141416"
+                android:pathData="M153.36,75.42v12.68c0,2.32-1.52,4.38-3.75,5.05l-29.51,8.94-.11,38.39c-2.77,27.58-45.43,25.79-41.99-5.99,1.62-14.94,21.48-22.2,33-13.5v-36.41c0-2.35,1.56-4.42,3.81-5.07l31.81-9.17c3.37-.97,6.74,1.56,6.74,5.07Z" />
+        </group>
+
+        <!-- Woven rounded-capsule X nestled harmoniously in the pocket under the flag -->
+        <!-- Under-stroke arms with genuine transparent woven gap -->
         <path
-            android:fillColor="#FF111111"
-            android:pathData="M153.36,75.42v12.68c0,2.32-1.52,4.38-3.75,5.05l-29.51,8.94-.11,38.39c-2.77,27.58-45.43,25.79-41.99-5.99,1.62-14.94,21.48-22.2,33-13.5v-36.41c0-2.35,1.56-4.42,3.81-5.07l31.81-9.17c3.37-.97,6.74,1.56,6.74,5.07Z" />
+            android:pathData="M131,118 L136.2,125.2"
+            android:strokeColor="#FF141416"
+            android:strokeLineCap="round"
+            android:strokeWidth="10.5" />
+        <path
+            android:pathData="M150.8,145.8 L156,153"
+            android:strokeColor="#FF141416"
+            android:strokeLineCap="round"
+            android:strokeWidth="10.5" />
+
+        <!-- Over-stroke diagonal with refined blue-to-violet gradient -->
+        <path
+            android:pathData="M157,118 Q144,135 130,153"
+            android:strokeLineCap="round"
+            android:strokeWidth="10.5">
+            <aapt:attr name="android:strokeColor">
+                <gradient
+                    android:endX="130"
+                    android:endY="153"
+                    android:startX="157"
+                    android:startY="118"
+                    android:type="linear">
+                    <item
+                        android:color="#FF2563EB"
+                        android:offset="0.0" />
+                    <item
+                        android:color="#FF7C3AED"
+                        android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
     </group>
-    <!-- Distinct geometric X emblem in lower-right inside adaptive safe zone -->
-    <path
-        android:fillColor="#FF2563EB"
-        android:pathData="M133.5,127.5 L142.2,127.5 L150.5,138.6 L158.8,127.5 L167.5,127.5 L155.3,143.5 L168.5,160.5 L159.6,160.5 L150.5,148.4 L141.4,160.5 L132.5,160.5 L145.7,143.5 Z" />
 </vector>

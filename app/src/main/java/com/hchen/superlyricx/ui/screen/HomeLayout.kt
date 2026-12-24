@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -58,12 +59,13 @@ import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.overlay.OverlayDialog
 import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
-import top.yukonga.miuix.kmp.window.WindowDialog
 
 @Composable
 @SuppressLint("LocalContextGetResourceValueCall")
@@ -86,10 +88,7 @@ fun HomeLayout(
     val scrollBehavior = MiuixScrollBehavior()
 
     var launcherHidden by remember { mutableStateOf(LauncherIconController.isHidden(context)) }
-    var showModeDialog by remember { mutableStateOf(false) }
-    var showLogLevelDialog by remember { mutableStateOf(false) }
     var showAuddKeyDialog by remember { mutableStateOf(false) }
-    var auddKeyDraft by remember(settings.auddApiKey) { mutableStateOf(settings.auddApiKey) }
 
     LaunchedEffect(pagerState.currentPage) {
         while (pagerState.currentPage == UIConstants.HOME_PAGE_INDEX) {
@@ -98,6 +97,12 @@ fun HomeLayout(
         }
     }
 
+    val recognitionModes = RecognitionEngineMode.entries
+    val recognitionModeLabels = remember {
+        recognitionModes.map { mode ->
+            context.getString(recognitionModeLabelRes(mode))
+        }
+    }
     val logLevels = remember {
         listOf(
             context.getString(R.string.log_I),
@@ -109,6 +114,7 @@ fun HomeLayout(
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
+        popupHost = {},
         topBar = {
             BlurredBar(backdrop = backdrop, blurEnabled = blurActive) {
                 if (isWideScreen) {
@@ -183,10 +189,13 @@ fun HomeLayout(
                             title = stringResource(R.string.setting_hook_capture_bypass),
                             summary = stringResource(R.string.setting_hook_capture_bypass_summary),
                         )
-                        ArrowPreference(
+                        OverlayDropdownPreference(
+                            items = recognitionModeLabels,
+                            selectedIndex = recognitionModes.indexOf(settings.recognitionMode).coerceAtLeast(0),
                             title = stringResource(R.string.setting_recognition_engine),
-                            summary = recognitionModeLabel(settings.recognitionMode),
-                            onClick = { showModeDialog = true },
+                            onSelectedIndexChange = { index ->
+                                recognitionModes.getOrNull(index)?.let { viewModel.setRecognitionMode(it) }
+                            },
                         )
                         ArrowPreference(
                             title = stringResource(R.string.setting_audd_key),
@@ -195,10 +204,7 @@ fun HomeLayout(
                             } else {
                                 stringResource(R.string.setting_audd_key_unset)
                             },
-                            onClick = {
-                                auddKeyDraft = settings.auddApiKey
-                                showAuddKeyDialog = true
-                            },
+                            onClick = { showAuddKeyDialog = true },
                         )
                         SwitchPreference(
                             checked = settings.offsetCalibrationEnabled,
@@ -222,10 +228,13 @@ fun HomeLayout(
                             .padding(horizontal = 12.dp)
                             .padding(bottom = 12.dp)
                     ) {
-                        ArrowPreference(
+                        OverlayDropdownPreference(
+                            items = logLevels,
+                            selectedIndex = logLevel.coerceIn(0, logLevels.lastIndex),
                             title = stringResource(R.string.log_level),
-                            summary = logLevels.getOrElse(logLevel) { logLevels[0] },
-                            onClick = { showLogLevelDialog = true },
+                            onSelectedIndexChange = { index ->
+                                viewModel.setLogLevel(index)
+                            },
                         )
                         ArrowPreference(
                             title = stringResource(R.string.clear_cache),
@@ -258,92 +267,70 @@ fun HomeLayout(
             }
         }
 
-        WindowDialog(
-            show = showModeDialog,
-            title = stringResource(R.string.setting_recognition_engine),
-            onDismissRequest = { showModeDialog = false },
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                RecognitionEngineMode.entries.forEach { mode ->
-                    val selected = settings.recognitionMode == mode
-                    TextButton(
-                        text = recognitionModeLabel(mode),
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                            viewModel.setRecognitionMode(mode)
-                            showModeDialog = false
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = if (selected) {
-                            ButtonDefaults.textButtonColorsPrimary()
-                        } else {
-                            ButtonDefaults.textButtonColors()
-                        },
-                    )
-                }
-            }
-        }
-
-        WindowDialog(
-            show = showLogLevelDialog,
-            title = stringResource(R.string.log_level),
-            onDismissRequest = { showLogLevelDialog = false },
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                logLevels.forEachIndexed { index, label ->
-                    val selected = logLevel == index
-                    TextButton(
-                        text = label,
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                            viewModel.setLogLevel(index)
-                            showLogLevelDialog = false
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = if (selected) {
-                            ButtonDefaults.textButtonColorsPrimary()
-                        } else {
-                            ButtonDefaults.textButtonColors()
-                        },
-                    )
-                }
-            }
-        }
-
-        WindowDialog(
+        AuddKeyDialog(
             show = showAuddKeyDialog,
-            title = stringResource(R.string.setting_audd_key),
-            summary = stringResource(R.string.setting_audd_key_hint),
-            onDismissRequest = { showAuddKeyDialog = false },
-        ) {
-            TextField(
-                value = auddKeyDraft,
-                onValueChange = { auddKeyDraft = it },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
+            initialKey = settings.auddApiKey,
+            onDismiss = { showAuddKeyDialog = false },
+            onSave = { viewModel.setAuddApiKey(it) },
+        )
+    }
+}
+
+@Composable
+private fun AuddKeyDialog(
+    show: Boolean,
+    initialKey: String,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    val focusManager = LocalFocusManager.current
+    var draft by remember { mutableStateOf(initialKey) }
+
+    LaunchedEffect(show) {
+        if (show) {
+            draft = initialKey
+        }
+    }
+
+    OverlayDialog(
+        show = show,
+        title = stringResource(R.string.setting_audd_key),
+        summary = stringResource(R.string.setting_audd_key_hint),
+        onDismissRequest = {
+            focusManager.clearFocus()
+            onDismiss()
+        },
+    ) {
+        TextField(
+            value = draft,
+            onValueChange = { draft = it },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.Absolute.SpaceBetween) {
+            TextButton(
+                text = stringResource(android.R.string.cancel),
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.Reject)
+                    focusManager.clearFocus()
+                    onDismiss()
+                },
+                modifier = Modifier.weight(1f),
             )
-            Spacer(Modifier.height(12.dp))
-            Row(horizontalArrangement = Arrangement.Absolute.SpaceBetween) {
-                TextButton(
-                    text = stringResource(android.R.string.cancel),
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.Reject)
-                        showAuddKeyDialog = false
-                    },
-                    modifier = Modifier.weight(1f),
-                )
-                Spacer(Modifier.width(16.dp))
-                TextButton(
-                    text = stringResource(android.R.string.ok),
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                        viewModel.setAuddApiKey(auddKeyDraft)
-                        showAuddKeyDialog = false
-                    },
-                    modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.textButtonColorsPrimary(),
-                )
-            }
+            Spacer(Modifier.width(16.dp))
+            TextButton(
+                text = stringResource(android.R.string.ok),
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                    focusManager.clearFocus()
+                    onSave(draft)
+                    onDismiss()
+                },
+                modifier = Modifier.weight(1f),
+                colors = ButtonDefaults.textButtonColorsPrimary(),
+            )
         }
     }
 }
@@ -449,10 +436,9 @@ private fun StatusRow(
     }
 }
 
-@Composable
-private fun recognitionModeLabel(mode: RecognitionEngineMode): String = when (mode) {
-    RecognitionEngineMode.DUAL -> stringResource(R.string.recognition_mode_dual)
-    RecognitionEngineMode.SHAZAM -> stringResource(R.string.recognition_mode_shazam)
-    RecognitionEngineMode.NETEASE_AFP -> stringResource(R.string.recognition_mode_afp)
-    RecognitionEngineMode.OFF -> stringResource(R.string.recognition_mode_off)
+private fun recognitionModeLabelRes(mode: RecognitionEngineMode): Int = when (mode) {
+    RecognitionEngineMode.DUAL -> R.string.recognition_mode_dual
+    RecognitionEngineMode.SHAZAM -> R.string.recognition_mode_shazam
+    RecognitionEngineMode.NETEASE_AFP -> R.string.recognition_mode_afp
+    RecognitionEngineMode.OFF -> R.string.recognition_mode_off
 }

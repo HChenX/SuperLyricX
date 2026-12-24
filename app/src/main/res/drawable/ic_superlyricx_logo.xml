@@ -4,15 +4,30 @@
     android:viewportWidth="228"
     android:viewportHeight="228">
     <group
-        android:scaleX="1.45"
-        android:scaleY="1.45"
-        android:translateX="-56"
-        android:translateY="-54">
+        android:pivotX="114"
+        android:pivotY="114"
+        android:scaleX="1.62"
+        android:scaleY="1.62">
+        <group android:translateX="-10">
+            <path
+                android:fillColor="#FF000000"
+                android:pathData="M153.36,75.42v12.68c0,2.32-1.52,4.38-3.75,5.05l-29.51,8.94-.11,38.39c-2.77,27.58-45.43,25.79-41.99-5.99,1.62-14.94,21.48-22.2,33-13.5v-36.41c0-2.35,1.56-4.42,3.81-5.07l31.81-9.17c3.37-.97,6.74,1.56,6.74,5.07Z" />
+        </group>
+
         <path
-            android:fillColor="#FF000000"
-            android:pathData="M153.36,75.42v12.68c0,2.32-1.52,4.38-3.75,5.05l-29.51,8.94-.11,38.39c-2.77,27.58-45.43,25.79-41.99-5.99,1.62-14.94,21.48-22.2,33-13.5v-36.41c0-2.35,1.56-4.42,3.81-5.07l31.81-9.17c3.37-.97,6.74,1.56,6.74,5.07Z" />
+            android:pathData="M131,118 L136.2,125.2"
+            android:strokeColor="#FF000000"
+            android:strokeLineCap="round"
+            android:strokeWidth="10.5" />
         <path
-            android:fillColor="#FF000000"
-            android:pathData="M135.5,128.5 L144.2,128.5 L152.5,139.6 L160.8,128.5 L169.5,128.5 L157.3,144.5 L170.5,161.5 L161.6,161.5 L152.5,149.4 L143.4,161.5 L134.5,161.5 L147.7,144.5 Z" />
+            android:pathData="M150.8,145.8 L156,153"
+            android:strokeColor="#FF000000"
+            android:strokeLineCap="round"
+            android:strokeWidth="10.5" />
+        <path
+            android:pathData="M157,118 Q144,135 130,153"
+            android:strokeColor="#FF000000"
+            android:strokeLineCap="round"
+            android:strokeWidth="10.5" />
     </group>
 </vector>
