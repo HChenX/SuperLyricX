@@ -38,6 +38,7 @@ import com.hchen.superlyricx.service.config.EngineSettings;
 import com.hchen.superlyricx.service.config.EngineStatusSnapshot;
 import com.hchen.superlyricx.service.config.SlxLog;
 import com.hchen.superlyricx.service.engine.UniversalLyricEngine;
+import com.hchen.superlyricx.service.plugin.PluginCoordinator;
 import com.hchen.superlyricx.service.publisher.PlaybackTracker;
 import com.hchen.superlyricx.service.utils.ArtHashExtractor;
 import com.hchen.superlyricx.service.utils.LyricSanitizer;
@@ -111,6 +112,8 @@ public final class LyricRuntime {
     @Nullable
     private final LyricCacheStore mCacheStore;
     @NonNull
+    private final PluginCoordinator mPluginCoordinator;
+    @NonNull
     private final UniversalLyricEngine mUniversalEngine;
 
     private final ExecutorService mBroadcastExecutor = boundedSingleThread("SLX-Broadcaster", 32);
@@ -145,6 +148,12 @@ public final class LyricRuntime {
         RecognitionOrchestrator recognizer = RecognitionOrchestrator.createDefault(
             () -> mSettingsSupplier.get().getAuddApiKey(),
             mCacheStore
+        );
+
+        this.mPluginCoordinator = new PluginCoordinator(
+            context,
+            this::getUniversalEngine,
+            this::isNativePublisher
         );
 
         this.mUniversalEngine = new UniversalLyricEngine(
@@ -207,10 +216,15 @@ public final class LyricRuntime {
                     SlxLog.d(SlxLog.DIAG_TAG, "Status: pkg=" + snapshot.getActivePackage()
                         + " state=" + snapshot.getResolutionState()
                         + " src=" + snapshot.getLyricSource()
+                        + " plugin=" + snapshot.getPluginId()
                         + " polluted=" + snapshot.getPollutionDetected()
                         + " offsetMs=" + snapshot.getOffsetMs());
                 }
-            }
+            },
+            System::currentTimeMillis,
+            Executors.newFixedThreadPool(2, daemonFactory("SLX-Fetch")),
+            Executors.newSingleThreadExecutor(daemonFactory("SLX-Audio")),
+            mPluginCoordinator
         );
 
         this.mTracker.setOnProgressAdvanceListener(this::onLineAdvanced);
@@ -231,6 +245,25 @@ public final class LyricRuntime {
 
     public boolean clearCaches() {
         return mCacheStore == null || mCacheStore.clearAll();
+    }
+
+    @NonNull
+    private UniversalLyricEngine getUniversalEngine() {
+        return mUniversalEngine;
+    }
+
+    @NonNull
+    public PluginCoordinator getPluginCoordinator() {
+        return mPluginCoordinator;
+    }
+
+    public void reloadPlugins() {
+        mPluginCoordinator.reloadRegistry();
+    }
+
+    @NonNull
+    public String getPluginRuntimeStatesJson() {
+        return mPluginCoordinator.getRuntimeStatesJson();
     }
 
     // ---- Native publisher registration & status ----

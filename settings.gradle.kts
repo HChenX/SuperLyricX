@@ -31,8 +31,10 @@ dependencyResolutionManagement {
 
 rootProject.name = "SuperLyricX"
 include(":app")
+include(":plugin-api")
 include(":core-kernel")
 include(":core-fingerprint")
 include(":core-network")
 include(":core-audio")
+include(":core-plugin")
 include(":core-service")

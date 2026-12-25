@@ -16,6 +16,10 @@
 # SuperLyricApi 3.x & 4.0 Binder/Parcelable models
 -keep class com.hchen.superlyricapi.** { *; }
 
+# Stable Plugin SDK contract & lazy DexKit API exposed to .slxp plugins
+-keep class com.hchen.superlyricx.plugin.api.** { *; }
+-keep class org.luckypray.dexkit.** { *; }
+
 # Keep Gson DTOs in network module
 -keepclassmembers class com.hchen.superlyricx.network.** {
     <init>(...);

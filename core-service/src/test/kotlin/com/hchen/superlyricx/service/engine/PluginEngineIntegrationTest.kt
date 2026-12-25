@@ -1,0 +1,279 @@
+package com.hchen.superlyricx.service.engine
+
+import com.hchen.superlyricx.kernel.catalog.LyricCatalog
+import com.hchen.superlyricx.kernel.identity.TrackIdentity
+import com.hchen.superlyricx.kernel.metadata.MediaSnapshot
+import com.hchen.superlyricx.kernel.model.LyricDoc
+import com.hchen.superlyricx.kernel.model.LyricLine
+import com.hchen.superlyricx.kernel.outcome.LyricOutcome
+import com.hchen.superlyricx.network.cache.LyricCacheStore
+import com.hchen.superlyricx.network.lyric.MultiSourceLyricFetcher
+import com.hchen.superlyricx.network.lyric.OnlineLyricProvider
+import com.hchen.superlyricx.network.recognition.RecognitionOrchestrator
+import com.hchen.superlyricx.plugin.api.CoreFetchQuery
+import com.hchen.superlyricx.plugin.api.CoreFetchResult
+import com.hchen.superlyricx.plugin.api.PluginLyricDoc
+import com.hchen.superlyricx.plugin.api.PluginLyricLine
+import com.hchen.superlyricx.plugin.api.ResolveResult
+import com.hchen.superlyricx.plugin.api.SubmitOptions
+import com.hchen.superlyricx.plugin.api.TimeoutPolicy
+import com.hchen.superlyricx.plugin.api.TrackOverride
+import com.hchen.superlyricx.plugin.api.TrackSnapshot
+import com.hchen.superlyricx.service.config.EngineLyricSource
+import com.hchen.superlyricx.service.config.EngineResolutionState
+import com.hchen.superlyricx.service.config.EngineSettings
+import com.hchen.superlyricx.service.config.EngineStatusSnapshot
+import com.hchen.superlyricx.service.plugin.PluginDispatchGateway
+import com.hchen.superlyricx.service.plugin.PluginResolveOutcome
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import java.util.concurrent.AbstractExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+class PluginEngineIntegrationTest {
+
+    private class DirectExecutor : AbstractExecutorService() {
+        override fun shutdown() = Unit
+        override fun shutdownNow(): List<Runnable> = emptyList()
+        override fun isShutdown(): Boolean = false
+        override fun isTerminated(): Boolean = false
+        override fun awaitTermination(timeout: Long, unit: TimeUnit): Boolean = true
+        override fun execute(command: Runnable) = command.run()
+    }
+
+    private class CountingOnlineProvider(
+        private val docToReturn: LyricDoc,
+    ) : OnlineLyricProvider {
+        override val name: String = "FakeOnline"
+        override val catalog: LyricCatalog = LyricCatalog.QQ
+        val calls = AtomicInteger(0)
+        var lastQueryTitle: String = ""
+
+        override fun fetch(identity: TrackIdentity, cache: LyricCacheStore?): LyricOutcome {
+            calls.incrementAndGet()
+            lastQueryTitle = identity.title
+            return LyricOutcome.Success(docToReturn)
+        }
+    }
+
+    private fun coreDoc(title: String = "Core Song") = LyricDoc(
+        lines = listOf(LyricLine(0L, 4_000L, "Core lyric line")),
+        title = title,
+        artist = "Core Artist",
+        durationMs = 180_000L,
+    )
+
+    private fun pluginDoc(title: String = "Apple Song") = PluginLyricDoc(
+        lines = listOf(PluginLyricLine(0L, 4_000L, "Apple TTML word line")),
+        title = title,
+        artist = "Apple Artist",
+        durationMs = 180_000L,
+    )
+
+    @Test
+    fun exclusivePluginPreventsCoreOnlineFetch() {
+        val online = CountingOnlineProvider(coreDoc())
+        val resolved = ArrayList<Pair<LyricDoc, EngineLyricSource>>()
+        val gateway = object : PluginDispatchGateway {
+            override fun hasResolverForPackage(packageName: String) = packageName == "com.apple.android.music"
+            override fun priorityOf(pluginId: String) = 10
+            override fun resolveTrack(trackEpoch: Long, snapshot: TrackSnapshot) = PluginResolveOutcome(
+                result = ResolveResult.Handled(
+                    doc = pluginDoc(),
+                    options = SubmitOptions(offsetMs = -120L, sourceLabel = "Apple TTML"),
+                ),
+                pluginId = "com.demo.apple",
+                pluginName = "Apple TTML",
+            )
+        }
+        val engine = buildEngine(online, gateway, resolved)
+
+        engine.onMediaSnapshot(
+            MediaSnapshot(
+                packageName = "com.apple.android.music",
+                title = "Apple Song",
+                artist = "Apple Artist",
+                durationMs = 180_000L,
+                timestampMs = 1_000L,
+            )
+        )
+
+        assertEquals(0, online.calls.get())
+        assertEquals(1, resolved.size)
+        assertEquals(EngineLyricSource.PLUGIN, resolved[0].second)
+        assertEquals("Apple TTML word line", resolved[0].first.lines[0].text)
+        assertEquals("com.demo.apple", engine.currentStatus().pluginId)
+        assertEquals("Apple TTML", engine.currentStatus().pluginName)
+    }
+
+    @Test
+    fun pluginProceedWithTrackOverrideFallsBackToCoreWithCleanedMetadata() {
+        val online = CountingOnlineProvider(coreDoc("Clean Title"))
+        val resolved = ArrayList<Pair<LyricDoc, EngineLyricSource>>()
+        val gateway = object : PluginDispatchGateway {
+            override fun hasResolverForPackage(packageName: String) = true
+            override fun resolveTrack(trackEpoch: Long, snapshot: TrackSnapshot) = PluginResolveOutcome(
+                result = ResolveResult.Proceed(
+                    overrideTrack = TrackOverride(title = "Clean Title", artist = "Clean Artist"),
+                ),
+            )
+        }
+        val engine = buildEngine(online, gateway, resolved)
+
+        engine.onMediaSnapshot(
+            MediaSnapshot(
+                packageName = "com.spotify.music",
+                title = "Noisy [Official Video]",
+                artist = "Artist",
+                durationMs = 200_000L,
+                timestampMs = 1_000L,
+            )
+        )
+
+        assertEquals(1, online.calls.get())
+        assertEquals("Clean Title", online.lastQueryTitle)
+        assertEquals(1, resolved.size)
+        assertEquals(EngineLyricSource.METADATA_ONLINE, resolved[0].second)
+    }
+
+    @Test
+    fun priorityArbitrationBlocksLowerPriorityPluginAndNativePublisherBlocksAllPlugins() {
+        val online = CountingOnlineProvider(coreDoc())
+        val resolved = ArrayList<Pair<LyricDoc, EngineLyricSource>>()
+        var nativePkg: String? = null
+        val engine = buildEngine(online, gateway = null, resolved = resolved, isNative = { it == nativePkg })
+
+        engine.onMediaSnapshot(
+            MediaSnapshot(
+                packageName = "com.apple.android.music",
+                title = "Song A",
+                artist = "Artist",
+                durationMs = 180_000L,
+                timestampMs = 1_000L,
+            )
+        )
+
+        // Higher-priority plugin (priority=10) wins
+        assertTrue(
+            engine.onPluginSubmittedLyric(
+                packageName = "com.apple.android.music",
+                pluginId = "com.p.high",
+                pluginName = "High",
+                priority = 10,
+                doc = pluginDoc("High Doc"),
+                options = SubmitOptions(),
+            )
+        )
+        // Lower-priority plugin (priority=50) is rejected on the same track
+        assertFalse(
+            engine.onPluginSubmittedLyric(
+                packageName = "com.apple.android.music",
+                pluginId = "com.p.low",
+                pluginName = "Low",
+                priority = 50,
+                doc = pluginDoc("Low Doc"),
+                options = SubmitOptions(),
+            )
+        )
+        assertEquals("com.p.high", engine.currentStatus().pluginId)
+
+        // Native SuperLyricApi publisher strictly overrides & blocks all plugin submissions
+        nativePkg = "com.native.player"
+        assertFalse(
+            engine.onPluginSubmittedLyric(
+                packageName = "com.native.player",
+                pluginId = "com.p.high",
+                pluginName = "High",
+                priority = 1,
+                doc = pluginDoc("Hijack"),
+                options = SubmitOptions(),
+            )
+        )
+    }
+
+    @Test
+    fun holdTimeoutFallsBackToCoreAutomatically() {
+        val online = CountingOnlineProvider(coreDoc("Fallback Song"))
+        val resolved = ArrayList<Pair<LyricDoc, EngineLyricSource>>()
+        val gateway = object : PluginDispatchGateway {
+            override fun hasResolverForPackage(packageName: String) = true
+            override fun priorityOf(pluginId: String) = 5
+            override fun resolveTrack(trackEpoch: Long, snapshot: TrackSnapshot) = PluginResolveOutcome(
+                result = ResolveResult.Hold(timeoutMs = 350L, timeoutPolicy = TimeoutPolicy.FALLBACK_TO_CORE),
+                pluginId = "com.demo.hold",
+                pluginName = "HoldPlugin",
+            )
+        }
+        val scheduler = Executors.newSingleThreadScheduledExecutor()
+        try {
+            val engine = buildEngine(online, gateway, resolved, holdScheduler = scheduler)
+            engine.onMediaSnapshot(
+                MediaSnapshot(
+                    packageName = "com.apple.android.music",
+                    title = "Fallback Song",
+                    artist = "Artist",
+                    durationMs = 180_000L,
+                    timestampMs = 1_000L,
+                )
+            )
+            assertEquals(EngineResolutionState.PLUGIN_HOLDING, engine.currentStatus().resolutionState)
+            assertEquals(0, online.calls.get())
+
+            // Wait for hold timeout -> automatic core fallback
+            Thread.sleep(550L)
+            assertEquals(1, online.calls.get())
+            assertEquals(1, resolved.size)
+            assertEquals(EngineLyricSource.METADATA_ONLINE, resolved[0].second)
+        } finally {
+            scheduler.shutdownNow()
+        }
+    }
+
+    @Test
+    fun pluginCanInvokeCoreOnlineFetcherOnDemand() {
+        val online = CountingOnlineProvider(coreDoc("OnDemand"))
+        val resolved = ArrayList<Pair<LyricDoc, EngineLyricSource>>()
+        val engine = buildEngine(online, gateway = null, resolved = resolved)
+
+        val result = engine.fetchCoreOnlineLyrics(CoreFetchQuery(title = "OnDemand", artist = "Core Artist"))
+        assertTrue(result is CoreFetchResult.Success)
+        assertEquals("Core lyric line", (result as CoreFetchResult.Success).doc.lines[0].text)
+    }
+
+    private fun buildEngine(
+        online: CountingOnlineProvider,
+        gateway: PluginDispatchGateway?,
+        resolved: MutableList<Pair<LyricDoc, EngineLyricSource>>,
+        isNative: (String) -> Boolean = { false },
+        holdScheduler: java.util.concurrent.ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor(),
+    ): UniversalLyricEngine = UniversalLyricEngine(
+        lyricFetcher = MultiSourceLyricFetcher(listOf(online), null),
+        recognitionOrchestrator = RecognitionOrchestrator(),
+        audioSourceFactory = { null },
+        settingsProvider = { EngineSettings(privilegedCaptureEnabled = false, offsetCalibrationEnabled = false) },
+        callback = object : UniversalLyricEngine.Callback {
+            override fun isNativePublisher(packageName: String) = isNative(packageName)
+            override fun currentPlaybackPositionMs(packageName: String) = 0L
+            override fun isPlaying(packageName: String) = true
+            override fun uidForPackage(packageName: String) = 10001
+            override fun onEngineLyricResolved(
+                packageName: String,
+                doc: LyricDoc,
+                offsetMs: Long,
+                source: EngineLyricSource,
+            ) {
+                resolved.add(doc to source)
+            }
+            override fun onEngineOffsetCalibrated(packageName: String, offsetMs: Long) = Unit
+            override fun onStatusUpdated(snapshot: EngineStatusSnapshot) = Unit
+        },
+        executor = DirectExecutor(),
+        audioExecutor = DirectExecutor(),
+        pluginGateway = gateway,
+        holdScheduler = holdScheduler,
+    )
+}

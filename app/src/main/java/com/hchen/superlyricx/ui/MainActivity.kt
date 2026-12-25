@@ -43,14 +43,18 @@ import com.hchen.superlyricx.R
 import com.hchen.superlyricx.ui.data.LocalGlassBackdrop
 import com.hchen.superlyricx.ui.data.LocalHandlePagerChange
 import com.hchen.superlyricx.ui.data.LocalPagerState
+import com.hchen.superlyricx.ui.data.LocalPluginViewModel
 import com.hchen.superlyricx.ui.data.LocalViewModel
 import com.hchen.superlyricx.ui.data.UIConstants
 import com.hchen.superlyricx.ui.effect.rememberBlurBackdrop
 import com.hchen.superlyricx.ui.screen.AboutLayout
 import com.hchen.superlyricx.ui.screen.ApiLayout
 import com.hchen.superlyricx.ui.screen.HomeLayout
+import com.hchen.superlyricx.ui.screen.PluginsLayout
 import com.hchen.superlyricx.ui.viewmodel.MainViewModel
 import com.hchen.superlyricx.ui.viewmodel.MainViewModelFactory
+import com.hchen.superlyricx.ui.viewmodel.PluginViewModel
+import com.hchen.superlyricx.ui.viewmodel.PluginViewModelFactory
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
@@ -67,6 +71,7 @@ import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.glass.GlassNavigationBar
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.GridView
 import top.yukonga.miuix.kmp.icon.symbol.HorizontalSplit
 import top.yukonga.miuix.kmp.icon.symbol.Info
 import top.yukonga.miuix.kmp.icon.symbol.Music1
@@ -82,6 +87,10 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels {
         MainViewModelFactory(Application.getAppContext())
+    }
+
+    private val pluginViewModel: PluginViewModel by viewModels {
+        PluginViewModelFactory(Application.getAppContext())
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -112,6 +121,7 @@ class MainActivity : ComponentActivity() {
 
         CompositionLocalProvider(
             LocalViewModel provides viewModel,
+            LocalPluginViewModel provides pluginViewModel,
             LocalPagerState provides pagerState,
             LocalHandlePagerChange provides handlePagerChange,
         ) {
@@ -324,6 +334,7 @@ class MainActivity : ComponentActivity() {
         ) { page ->
             when (page) {
                 UIConstants.HOME_PAGE_INDEX -> HomeLayout(paddingValues, isWideScreen = isWideScreen)
+                UIConstants.PLUGINS_PAGE_INDEX -> PluginsLayout(paddingValues, isWideScreen = isWideScreen)
                 UIConstants.API_PAGE_INDEX -> ApiLayout(paddingValues)
                 UIConstants.ABOUT_PAGE_INDEX -> AboutLayout(paddingValues)
             }
@@ -339,6 +350,7 @@ class MainActivity : ComponentActivity() {
     private val navigationItems by lazy {
         listOf(
             NavigationItemData(UIConstants.HOME_PAGE_INDEX, R.string.home, MiuixIcons.Symbol.HorizontalSplit.toImageVector()),
+            NavigationItemData(UIConstants.PLUGINS_PAGE_INDEX, R.string.plugins, MiuixIcons.Symbol.GridView.toImageVector()),
             NavigationItemData(UIConstants.API_PAGE_INDEX, R.string.api, MiuixIcons.Symbol.Music1.toImageVector()),
             NavigationItemData(UIConstants.ABOUT_PAGE_INDEX, R.string.about, MiuixIcons.Symbol.Info.toImageVector()),
         )

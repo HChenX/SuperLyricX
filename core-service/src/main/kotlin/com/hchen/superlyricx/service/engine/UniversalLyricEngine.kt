@@ -20,13 +20,26 @@ import com.hchen.superlyricx.network.recognition.RecognitionEngineMode
 import com.hchen.superlyricx.network.recognition.RecognitionOrchestrator
 import com.hchen.superlyricx.network.recognition.RecognitionRequest
 import com.hchen.superlyricx.network.recognition.RecognitionResult
+import com.hchen.superlyricx.plugin.api.CoreFetchQuery
+import com.hchen.superlyricx.plugin.api.CoreFetchResult
+import com.hchen.superlyricx.plugin.api.PluginLyricDoc
+import com.hchen.superlyricx.plugin.api.ResolveResult
+import com.hchen.superlyricx.plugin.api.SubmitOptions
+import com.hchen.superlyricx.plugin.api.TimeoutPolicy
+import com.hchen.superlyricx.plugin.api.TrackOverride
+import com.hchen.superlyricx.plugin.api.TrackSnapshot
+import com.hchen.superlyricx.plugin.bridge.PluginDocConverter
 import com.hchen.superlyricx.service.config.EngineLyricSource
 import com.hchen.superlyricx.service.config.EngineResolutionState
 import com.hchen.superlyricx.service.config.EngineSettings
 import com.hchen.superlyricx.service.config.EngineStatusSnapshot
 import com.hchen.superlyricx.service.config.SlxLog
+import com.hchen.superlyricx.service.plugin.PluginDispatchGateway
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 
@@ -57,6 +70,10 @@ class UniversalLyricEngine @JvmOverloads constructor(
     private val audioExecutor: ExecutorService = Executors.newSingleThreadExecutor { r ->
         Thread(r, "SLX-Audio").apply { isDaemon = true }
     },
+    private val pluginGateway: PluginDispatchGateway? = null,
+    private val holdScheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "SLX-PluginHold").apply { isDaemon = true }
+    },
 ) {
     interface Callback {
         fun isNativePublisher(packageName: String): Boolean
@@ -72,11 +89,30 @@ class UniversalLyricEngine @JvmOverloads constructor(
     private val cleaner = MetadataWindowCleaner()
     private val offsetSmoother = OffsetSmoother()
     private val bluetoothAligner = BluetoothLyricOffsetAligner()
+    private val pluginArbitrationLock = Any()
     // trackEpoch advances only on track switch / session clear / native publisher takeover;
     // captureEpoch also advances on pause/stop so AudioRecord releases immediately without
     // discarding an in-flight online metadata lyric fetch during transient track-switch pauses.
     private val trackEpochSeq = AtomicLong(0L)
     private val captureEpochSeq = AtomicLong(0L)
+
+    @Volatile
+    private var activePluginOwnerId: String? = null
+
+    @Volatile
+    private var activePluginOwnerPriority: Int = Int.MAX_VALUE
+
+    @Volatile
+    private var activePluginHoldEpoch: Long = -1L
+
+    @Volatile
+    private var pendingHoldFuture: ScheduledFuture<*>? = null
+
+    @Volatile
+    private var latestArtHash: Long = 0L
+
+    @Volatile
+    private var latestRawSnapshot: MediaSnapshot? = null
 
     @Volatile
     private var bluetoothOffsetLocked: Boolean = false
@@ -109,9 +145,323 @@ class UniversalLyricEngine @JvmOverloads constructor(
         return nextCaptureEpoch
     }
 
+    private fun resetPluginTrackState() {
+        synchronized(pluginArbitrationLock) {
+            pendingHoldFuture?.cancel(false)
+            pendingHoldFuture = null
+            activePluginOwnerId = null
+            activePluginOwnerPriority = Int.MAX_VALUE
+            activePluginHoldEpoch = -1L
+        }
+    }
+
+    fun currentTrackSnapshot(): TrackSnapshot? {
+        val pkg = activePackage
+        if (pkg.isBlank()) return null
+        val cleaned = latestCleaned
+        val raw = latestRawSnapshot
+        return TrackSnapshot(
+            packageName = pkg,
+            mediaId = raw?.mediaId,
+            title = cleaned?.title ?: raw?.title.orEmpty(),
+            artist = cleaned?.artist ?: raw?.artist.orEmpty(),
+            album = cleaned?.album ?: raw?.album.orEmpty(),
+            durationMs = cleaned?.durationMs ?: raw?.durationMs ?: 0L,
+            positionMs = callback.currentPlaybackPositionMs(pkg),
+            isPlaying = callback.isPlaying(pkg),
+            artHash = latestArtHash,
+            notifTitle = raw?.notifTitle,
+            notifText = raw?.notifText,
+            pollutionDetected = cleaned?.pollutionDetected ?: false,
+            timestampMs = wallClockMs(),
+        )
+    }
+
+    fun fetchCoreOnlineLyrics(query: CoreFetchQuery): CoreFetchResult {
+        if (query.title.isBlank()) return CoreFetchResult.Failure("blank title")
+        val identity = TrackIdentity(
+            source = activePackage.ifBlank { "plugin" },
+            stableId = "plugin_query:${query.title.trim()}::${query.artist.trim()}",
+            title = query.title,
+            artist = query.artist,
+            durationMs = query.durationMs.coerceAtLeast(0L),
+            catalogId = null,
+        )
+        return when (val outcome = lyricFetcher.fetch(identity) { false }) {
+            is LyricOutcome.Success -> CoreFetchResult.Success(
+                doc = PluginDocConverter.fromKernel(outcome.doc),
+                providerName = "CoreOnline",
+            )
+            is LyricOutcome.NoLyrics -> CoreFetchResult.NoLyrics
+            is LyricOutcome.TransientFailure -> CoreFetchResult.Failure(outcome.cause?.message ?: "no match")
+            is LyricOutcome.Unsupported -> CoreFetchResult.Failure(outcome.source)
+        }
+    }
+
+    fun onPluginSubmittedLyric(
+        packageName: String,
+        pluginId: String,
+        pluginName: String,
+        priority: Int,
+        doc: PluginLyricDoc,
+        options: SubmitOptions,
+    ): Boolean {
+        if (packageName.isBlank() || doc.isEmpty || callback.isNativePublisher(packageName)) return false
+        val kernelDoc = PluginDocConverter.toKernel(doc)
+        val epochSnapshot: Long
+        synchronized(pluginArbitrationLock) {
+            if (activePackage.isNotEmpty() && activePackage != packageName) return false
+            val currentOwner = activePluginOwnerId
+            if (currentOwner != null && currentOwner != pluginId && priority > activePluginOwnerPriority) {
+                SlxLog.d(
+                    SlxLog.DIAG_TAG,
+                    "Rejected lower-priority plugin submission: $pluginId (prio=$priority) vs owner=$currentOwner (prio=$activePluginOwnerPriority)",
+                )
+                return false
+            }
+            pendingHoldFuture?.cancel(false)
+            pendingHoldFuture = null
+            activePluginHoldEpoch = -1L
+            activePluginOwnerId = pluginId
+            activePluginOwnerPriority = priority
+            epochSnapshot = trackEpochSeq.get()
+        }
+
+        cancelAllCaptures()
+        lastMatchedDoc = kernelDoc
+        bluetoothOffsetLocked = false
+        bluetoothAligner.reset(kernelDoc)
+        offsetSmoother.reset()
+        callback.onEngineLyricResolved(packageName, kernelDoc, options.offsetMs, EngineLyricSource.PLUGIN)
+        val label = options.sourceLabel?.takeIf { it.isNotBlank() } ?: pluginName.ifBlank { pluginId }
+        publishStatus(
+            EngineStatusSnapshot(
+                activePackage = packageName,
+                resolutionState = EngineResolutionState.MATCHED,
+                pollutionDetected = latestCleaned?.pollutionDetected ?: false,
+                lyricSource = EngineLyricSource.PLUGIN,
+                offsetMs = options.offsetMs,
+                title = kernelDoc.title.ifBlank { latestCleaned?.title.orEmpty() },
+                artist = kernelDoc.artist.ifBlank { latestCleaned?.artist.orEmpty() },
+                updatedAtMs = wallClockMs(),
+                pluginId = pluginId,
+                pluginName = label,
+            )
+        )
+        if (options.enableCoreOffsetCalibration &&
+            settingsProvider().offsetCalibrationEnabled &&
+            settingsProvider().privilegedCaptureEnabled
+        ) {
+            val cleaned = latestCleaned
+            if (cleaned != null && cleaned.packageName == packageName) {
+                scheduleOffsetCalibration(epochSnapshot, packageName, cleaned, kernelDoc)
+            }
+        }
+        return true
+    }
+
+    fun onPluginSubmittedPureMusic(
+        packageName: String,
+        pluginId: String,
+        pluginName: String,
+        priority: Int,
+        title: String,
+        artist: String,
+        durationMs: Long,
+        placeholderText: String?,
+    ): Boolean {
+        if (packageName.isBlank() || callback.isNativePublisher(packageName)) return false
+        synchronized(pluginArbitrationLock) {
+            if (activePackage.isNotEmpty() && activePackage != packageName) return false
+            val currentOwner = activePluginOwnerId
+            if (currentOwner != null && currentOwner != pluginId && priority > activePluginOwnerPriority) {
+                return false
+            }
+            pendingHoldFuture?.cancel(false)
+            pendingHoldFuture = null
+            activePluginHoldEpoch = -1L
+            activePluginOwnerId = pluginId
+            activePluginOwnerPriority = priority
+        }
+
+        cancelAllCaptures()
+        val effectiveTitle = title.ifBlank { latestCleaned?.title.orEmpty() }
+        val effectiveArtist = artist.ifBlank { latestCleaned?.artist.orEmpty() }
+        val effectiveDur = if (durationMs > 0L) durationMs else latestCleaned?.durationMs ?: 0L
+        val pureDoc = PureMusicDoc.create(
+            title = effectiveTitle,
+            artist = effectiveArtist,
+            album = latestCleaned?.album.orEmpty(),
+            durationMs = effectiveDur,
+            lyricId = "plugin:$pluginId:$effectiveTitle",
+            text = placeholderText?.takeIf { it.isNotBlank() } ?: PureMusicDoc.DEFAULT_TEXT,
+        )
+        lastMatchedDoc = pureDoc
+        callback.onEngineLyricResolved(packageName, pureDoc, 0L, EngineLyricSource.PLUGIN)
+        publishStatus(
+            EngineStatusSnapshot(
+                activePackage = packageName,
+                resolutionState = EngineResolutionState.NO_LYRICS,
+                pollutionDetected = latestCleaned?.pollutionDetected ?: false,
+                lyricSource = EngineLyricSource.PLUGIN,
+                offsetMs = 0L,
+                title = effectiveTitle,
+                artist = effectiveArtist,
+                updatedAtMs = wallClockMs(),
+                pluginId = pluginId,
+                pluginName = pluginName.ifBlank { pluginId },
+            )
+        )
+        return true
+    }
+
+    fun onPluginSubmittedOffset(packageName: String, pluginId: String, offsetMs: Long) {
+        if (packageName.isBlank() || callback.isNativePublisher(packageName)) return
+        synchronized(pluginArbitrationLock) {
+            if (activePackage != packageName) return
+            val owner = activePluginOwnerId
+            if (owner != null && owner != pluginId) return
+        }
+        callback.onEngineOffsetCalibrated(packageName, offsetMs)
+        publishStatus(currentStatus.copy(offsetMs = offsetMs, updatedAtMs = wallClockMs()))
+    }
+
+    fun onPluginWithdrewLyric(packageName: String, pluginId: String) {
+        if (packageName.isBlank() || callback.isNativePublisher(packageName)) return
+        synchronized(pluginArbitrationLock) {
+            if (activePackage != packageName) return
+            val owner = activePluginOwnerId
+            if (owner != null && owner != pluginId) return
+            resetPluginTrackState()
+        }
+        lastMatchedDoc = null
+        callback.onEngineTrackChanged(packageName)
+    }
+
+    fun onPluginHoldTrack(
+        packageName: String,
+        pluginId: String,
+        pluginName: String,
+        priority: Int,
+        timeoutMs: Long,
+        timeoutPolicy: TimeoutPolicy,
+    ): Boolean {
+        if (packageName.isBlank() || callback.isNativePublisher(packageName)) return false
+        val clampedTimeout = timeoutMs.coerceIn(300L, 30_000L)
+        val epoch: Long
+        synchronized(pluginArbitrationLock) {
+            if (activePackage.isNotEmpty() && activePackage != packageName) return false
+            val currentOwner = activePluginOwnerId
+            if (currentOwner != null && currentOwner != pluginId && priority > activePluginOwnerPriority) {
+                return false
+            }
+            epoch = trackEpochSeq.get()
+            pendingHoldFuture?.cancel(false)
+            activePluginOwnerId = pluginId
+            activePluginOwnerPriority = priority
+            activePluginHoldEpoch = epoch
+            pendingHoldFuture = holdScheduler.schedule(
+                { onPluginHoldTimedOut(epoch, packageName, pluginId, timeoutPolicy) },
+                clampedTimeout,
+                TimeUnit.MILLISECONDS,
+            )
+        }
+        cancelAllCaptures()
+        publishStatus(
+            EngineStatusSnapshot(
+                activePackage = packageName,
+                resolutionState = EngineResolutionState.PLUGIN_HOLDING,
+                pollutionDetected = latestCleaned?.pollutionDetected ?: false,
+                lyricSource = EngineLyricSource.PLUGIN,
+                offsetMs = 0L,
+                title = latestCleaned?.title.orEmpty(),
+                artist = latestCleaned?.artist.orEmpty(),
+                updatedAtMs = wallClockMs(),
+                pluginId = pluginId,
+                pluginName = pluginName.ifBlank { pluginId },
+            )
+        )
+        return true
+    }
+
+    fun onPluginReleaseToCore(
+        packageName: String,
+        pluginId: String,
+        overrideTrack: TrackOverride? = null,
+    ): Boolean {
+        if (packageName.isBlank() || callback.isNativePublisher(packageName)) return false
+        val epoch: Long
+        synchronized(pluginArbitrationLock) {
+            if (activePackage != packageName) return false
+            val owner = activePluginOwnerId
+            if (owner != null && owner != pluginId) return false
+            pendingHoldFuture?.cancel(false)
+            pendingHoldFuture = null
+            activePluginHoldEpoch = -1L
+            activePluginOwnerId = null
+            activePluginOwnerPriority = Int.MAX_VALUE
+            epoch = trackEpochSeq.get()
+        }
+        val baseCleaned = latestCleaned?.takeIf { it.packageName == packageName } ?: return false
+        val effective = applyTrackOverride(baseCleaned, overrideTrack)
+        latestCleaned = effective
+        runBuiltInResolution(epoch, effective, latestArtHash)
+        return true
+    }
+
+    private fun onPluginHoldTimedOut(
+        epoch: Long,
+        packageName: String,
+        pluginId: String,
+        timeoutPolicy: TimeoutPolicy,
+    ) {
+        val shouldFallback: Boolean
+        synchronized(pluginArbitrationLock) {
+            if (trackEpochSeq.get() != epoch || activePluginHoldEpoch != epoch || activePluginOwnerId != pluginId) {
+                return
+            }
+            pendingHoldFuture = null
+            activePluginHoldEpoch = -1L
+            shouldFallback = timeoutPolicy == TimeoutPolicy.FALLBACK_TO_CORE
+            if (shouldFallback) {
+                activePluginOwnerId = null
+                activePluginOwnerPriority = Int.MAX_VALUE
+            }
+        }
+        if (shouldFallback && !callback.isNativePublisher(packageName)) {
+            val cleaned = latestCleaned?.takeIf { it.packageName == packageName } ?: return
+            SlxLog.i(SlxLog.DIAG_TAG, "Plugin $pluginId hold timed out for $packageName; falling back to core")
+            runBuiltInResolution(epoch, cleaned, latestArtHash)
+        } else {
+            SlxLog.d(SlxLog.DIAG_TAG, "Plugin $pluginId hold timed out for $packageName (STAY_SILENT)")
+        }
+    }
+
+    private fun applyTrackOverride(cleaned: CleanedMetadata, override: TrackOverride?): CleanedMetadata {
+        if (override == null) return cleaned
+        val newTitle = override.title?.takeIf { it.isNotBlank() } ?: cleaned.title
+        val newArtist = override.artist ?: cleaned.artist
+        val newAlbum = override.album ?: cleaned.album
+        val newDur = override.durationMs?.takeIf { it > 0L } ?: cleaned.durationMs
+        return cleaned.copy(
+            title = newTitle,
+            artist = newArtist,
+            album = newAlbum,
+            durationMs = newDur,
+            identity = cleaned.identity.copy(
+                title = newTitle,
+                artist = newArtist,
+                durationMs = newDur,
+            ),
+            confidence = if (newTitle.isNotBlank()) MetadataConfidence.HIGH else cleaned.confidence,
+            pollutionDetected = if (override.title != null) false else cleaned.pollutionDetected,
+        )
+    }
+
     fun onNativePublisherActive(packageName: String, title: String, artist: String) {
         trackEpochSeq.incrementAndGet()
         cancelAllCaptures()
+        resetPluginTrackState()
         activePackage = packageName
         lastMatchedIdentity = null
         lastMatchedDoc = null
@@ -147,10 +497,13 @@ class UniversalLyricEngine @JvmOverloads constructor(
         if (activePackage == packageName) {
             trackEpochSeq.incrementAndGet()
             cancelAllCaptures()
+            resetPluginTrackState()
             activePackage = ""
             lastMatchedIdentity = null
             lastMatchedDoc = null
             latestCleaned = null
+            latestRawSnapshot = null
+            latestArtHash = 0L
             bluetoothOffsetLocked = false
             bluetoothAligner.reset(null)
             offsetSmoother.reset()
@@ -166,10 +519,13 @@ class UniversalLyricEngine @JvmOverloads constructor(
         }
 
         val cleaned = cleaner.onSnapshot(snapshot)
+        latestRawSnapshot = snapshot
+        latestArtHash = snapshot.artHash
         val switchedPackage = activePackage != pkg
         if (switchedPackage || cleaned.trackChanged) {
             val trackEpoch = trackEpochSeq.incrementAndGet()
             cancelAllCaptures()
+            resetPluginTrackState()
             activePackage = pkg
             lastMatchedIdentity = null
             lastMatchedDoc = null
@@ -188,6 +544,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
         }
 
         latestCleaned = cleaned
+        currentTrackSnapshot()?.let { pluginGateway?.notifyPlaybackState(it) }
 
         // Deterministic zero-capture offset calibration from incoming Bluetooth/AVRCP lyrics.
         if (lastMatchedDoc != null && settingsProvider().offsetCalibrationEnabled) {
@@ -215,7 +572,10 @@ class UniversalLyricEngine @JvmOverloads constructor(
             publishStatus(currentStatus.copy(pollutionDetected = true, updatedAtMs = wallClockMs()))
             val state = currentStatus.resolutionState
             val hasCleanMetadataPipeline =
-                state == EngineResolutionState.RESOLVING_METADATA ||
+                activePluginOwnerId != null ||
+                    state == EngineResolutionState.PLUGIN_RESOLVING ||
+                    state == EngineResolutionState.PLUGIN_HOLDING ||
+                    state == EngineResolutionState.RESOLVING_METADATA ||
                     state == EngineResolutionState.MATCHED ||
                     state == EngineResolutionState.NO_LYRICS
             if (hasCleanMetadataPipeline) {
@@ -242,6 +602,84 @@ class UniversalLyricEngine @JvmOverloads constructor(
 
     private fun triggerResolution(trackEpoch: Long, cleaned: CleanedMetadata, artHash: Long) {
         val pkg = cleaned.packageName
+        val gateway = pluginGateway
+        if (gateway != null && gateway.hasResolverForPackage(pkg)) {
+            val trackSnap = currentTrackSnapshot()
+            if (trackSnap != null) {
+                publishStatus(
+                    EngineStatusSnapshot(
+                        activePackage = pkg,
+                        resolutionState = EngineResolutionState.PLUGIN_RESOLVING,
+                        pollutionDetected = cleaned.pollutionDetected,
+                        lyricSource = EngineLyricSource.PLUGIN,
+                        offsetMs = 0L,
+                        title = cleaned.title,
+                        artist = cleaned.artist,
+                        updatedAtMs = wallClockMs(),
+                    )
+                )
+                executor.execute {
+                    if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg)) return@execute
+                    val outcome = try {
+                        gateway.resolveTrack(trackEpoch, trackSnap)
+                    } catch (t: Throwable) {
+                        SlxLog.w(SlxLog.DIAG_TAG, "Plugin dispatch error for $pkg; proceeding to core", t)
+                        com.hchen.superlyricx.service.plugin.PluginResolveOutcome(ResolveResult.Proceed())
+                    }
+                    if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg)) return@execute
+                    when (val res = outcome.result) {
+                        is ResolveResult.Handled -> {
+                            onPluginSubmittedLyric(
+                                packageName = pkg,
+                                pluginId = outcome.pluginId,
+                                pluginName = outcome.pluginName,
+                                priority = gateway.priorityOf(outcome.pluginId),
+                                doc = res.doc,
+                                options = res.options,
+                            )
+                        }
+                        is ResolveResult.ExplicitNoLyrics -> {
+                            onPluginSubmittedPureMusic(
+                                packageName = pkg,
+                                pluginId = outcome.pluginId,
+                                pluginName = outcome.pluginName,
+                                priority = gateway.priorityOf(outcome.pluginId),
+                                title = cleaned.title,
+                                artist = cleaned.artist,
+                                durationMs = cleaned.durationMs,
+                                placeholderText = res.placeholderText,
+                            )
+                        }
+                        is ResolveResult.Hold -> {
+                            onPluginHoldTrack(
+                                packageName = pkg,
+                                pluginId = outcome.pluginId,
+                                pluginName = outcome.pluginName,
+                                priority = gateway.priorityOf(outcome.pluginId),
+                                timeoutMs = res.timeoutMs,
+                                timeoutPolicy = res.timeoutPolicy,
+                            )
+                        }
+                        is ResolveResult.Proceed -> {
+                            val effective = applyTrackOverride(cleaned, res.overrideTrack)
+                            latestCleaned = effective
+                            if (activePluginOwnerId == null) {
+                                runBuiltInResolution(trackEpoch, effective, artHash)
+                            }
+                        }
+                    }
+                }
+                return
+            }
+        }
+        runBuiltInResolution(trackEpoch, cleaned, artHash)
+    }
+
+    private fun runBuiltInResolution(trackEpoch: Long, cleaned: CleanedMetadata, artHash: Long) {
+        val pkg = cleaned.packageName
+        synchronized(pluginArbitrationLock) {
+            if (activePluginOwnerId != null || activePluginHoldEpoch == trackEpoch) return
+        }
         if (cleaned.confidence == MetadataConfidence.HIGH && !cleaned.pollutionDetected) {
             publishStatus(
                 EngineStatusSnapshot(

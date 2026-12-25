@@ -54,6 +54,20 @@ public final class SuperLyricXStatusService extends Binder {
                 }
                 yield true;
             }
+            case SlxPrefs.TX_RELOAD_PLUGINS -> {
+                mRuntime.reloadPlugins();
+                if (reply != null) {
+                    reply.writeNoException();
+                }
+                yield true;
+            }
+            case SlxPrefs.TX_GET_PLUGIN_RUNTIME_STATES -> {
+                if (reply != null) {
+                    reply.writeNoException();
+                    reply.writeString(mRuntime.getPluginRuntimeStatesJson());
+                }
+                yield true;
+            }
             default -> super.onTransact(code, data, reply, flags);
         };
     }

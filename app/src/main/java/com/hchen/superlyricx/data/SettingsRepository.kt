@@ -79,6 +79,37 @@ object EngineStatusClient {
             reply.recycle()
         }
     }
+
+    fun notifyPluginsReload() {
+        val binder = getStatusBinder() ?: return
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        try {
+            if (binder.transact(SlxPrefs.TX_RELOAD_PLUGINS, data, reply, 0)) {
+                reply.readException()
+            }
+        } catch (_: Throwable) {
+        } finally {
+            data.recycle()
+            reply.recycle()
+        }
+    }
+
+    fun fetchPluginRuntimeStatesJson(): String {
+        val binder = getStatusBinder() ?: return "[]"
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        return try {
+            if (!binder.transact(SlxPrefs.TX_GET_PLUGIN_RUNTIME_STATES, data, reply, 0)) return "[]"
+            reply.readException()
+            reply.readString().orEmpty().ifBlank { "[]" }
+        } catch (_: Throwable) {
+            "[]"
+        } finally {
+            data.recycle()
+            reply.recycle()
+        }
+    }
 }
 
 object SettingsRepository {

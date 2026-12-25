@@ -148,11 +148,13 @@ dependencies {
     implementation(libs.superlyricapi)
     implementation(libs.xxpermissions)
     implementation(libs.mmkv)
+    implementation(libs.okhttp)
 
     implementation(project(":core-kernel"))
     implementation(project(":core-fingerprint"))
     implementation(project(":core-network"))
     implementation(project(":core-audio"))
+    implementation(project(":core-plugin"))
     implementation(project(":core-service"))
 
     testImplementation(libs.api)

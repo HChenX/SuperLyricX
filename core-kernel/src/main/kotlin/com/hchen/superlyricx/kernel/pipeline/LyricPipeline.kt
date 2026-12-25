@@ -10,6 +10,7 @@ import com.hchen.superlyricx.kernel.model.LyricLine
 import com.hchen.superlyricx.kernel.model.LyricWord
 import com.hchen.superlyricx.kernel.parse.KrcLanguage
 import com.hchen.superlyricx.kernel.parse.QrcParser
+import com.hchen.superlyricx.kernel.parse.TtmlParser
 import com.hchen.superlyricx.kernel.text.LrcOffset
 import com.hchen.superlyricx.kernel.text.LrcTimestamps
 import com.hchen.superlyricx.kernel.text.LyricText
@@ -26,6 +27,7 @@ enum class LyricFormat {
     GENERAL,
     KRC,
     QRC,
+    TTML,
 }
 
 data class LyricRequest @JvmOverloads constructor(
@@ -88,13 +90,16 @@ object LyricPipeline {
         val content = resolveContent(request) ?: return null
         if (content.isBlank() || content.length > MAX_TEXT_CHARS) return null
 
-        val isQrc = request.format == LyricFormat.QRC || QrcCipher.isPlainQrc(content)
-        val isKrc = request.format == LyricFormat.KRC || content.contains("[language:")
+        val isTtml = request.format == LyricFormat.TTML ||
+            (request.format == LyricFormat.AUTO && TtmlParser.looksLikeTtml(content))
+        val isQrc = !isTtml && (request.format == LyricFormat.QRC || QrcCipher.isPlainQrc(content))
+        val isKrc = !isTtml && (request.format == LyricFormat.KRC || content.contains("[language:"))
 
         val krcLanguage = if (isKrc) runCatching { KrcLanguage.extract(content) }.getOrNull() else null
         val mainInput = krcLanguage?.main ?: content
 
         var doc: LyricDoc = when {
+            isTtml -> TtmlParser.parse(mainInput)
             isQrc -> parseQrcOrFallback(mainInput)
             else -> parseGeneral(mainInput)
         } ?: return null

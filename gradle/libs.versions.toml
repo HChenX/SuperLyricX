@@ -15,6 +15,7 @@ miuixAndroid = "0.9.5-rc06"
 api = "102.0.0"
 service = "102.0.0"
 hooktool = "4.0.0"
+dexkit = "2.3.1"
 # Network / Parse / Storage / API
 gson = "2.15.0"
 json = "20261213"
@@ -49,6 +50,7 @@ service = { module = "io.github.libxposed:service", version.ref = "service" }
 hooktool-kt = { group = "com.github.HChenX.HookTool", name = "hooktool-kt", version.ref = "hooktool" }
 hooktool-xposed = { group = "com.github.HChenX.HookTool", name = "hooktool-xposed", version.ref = "hooktool" }
 hooktool-utils = { group = "com.github.HChenX.HookTool", name = "hooktool-utils", version.ref = "hooktool" }
+dexkit = { module = "org.luckypray:dexkit", version.ref = "dexkit" }
 
 gson = { module = "com.google.code.gson:gson", version.ref = "gson" }
 json = { module = "org.json:json", version.ref = "json" }

@@ -31,6 +31,7 @@ dependencies {
     api(project(":core-kernel"))
     api(project(":core-network"))
     api(project(":core-audio"))
+    api(project(":core-plugin"))
     compileOnly(libs.api)
     implementation(libs.service)
     implementation(libs.hooktool.kt)

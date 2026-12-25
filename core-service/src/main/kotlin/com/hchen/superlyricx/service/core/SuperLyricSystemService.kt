@@ -11,6 +11,7 @@ import com.hchen.hooktool.kt.hook
 import com.hchen.hooktool.reflect.Reflect
 import com.hchen.hooktool.util.prefs.PrefsTool
 import com.hchen.superlyricx.network.recognition.RecognitionEngineMode
+import com.hchen.superlyricx.plugin.ipc.PluginIpcProtocol
 import com.hchen.superlyricx.service.config.EngineSettings
 import com.hchen.superlyricx.service.config.SlxLog
 import com.hchen.superlyricx.service.config.SlxPrefs
@@ -96,6 +97,7 @@ class SuperLyricSystemService(
                     filtered.remove(AccessPolicy.LEGACY_SERVICE)
                     filtered.remove(AccessPolicy.V4_SERVICE)
                     filtered.remove(SlxPrefs.STATUS_SERVICE_NAME)
+                    filtered.remove(PluginIpcProtocol.PLUGIN_BRIDGE_SERVICE_NAME)
 
                     val uid = sBindUid.get()
                     val isIsolated = targetMethod.parameterTypes.isNotEmpty() &&
@@ -118,6 +120,10 @@ class SuperLyricSystemService(
                         }
                         if (AccessPolicy.isModuleUid(uid)) {
                             sStatusService?.let { filtered[SlxPrefs.STATUS_SERVICE_NAME] = it }
+                        }
+                        val coord = sRuntime?.pluginCoordinator
+                        if (coord != null && coord.allowsPluginBridgeForUid(uid)) {
+                            filtered[PluginIpcProtocol.PLUGIN_BRIDGE_SERVICE_NAME] = coord.appPluginBridgeBinder
                         }
                         SlxLog.d(
                             TAG,
@@ -214,6 +220,7 @@ class SuperLyricSystemService(
                 reloadSettings()
                 val runtime = LyricRuntime(ams, context)
                 runtime.setSettingsSupplier { sCachedSettings }
+                runtime.reloadPlugins()
                 sRuntime = runtime
                 sLegacyService = SuperLyricService(runtime)
                 sV4Service = SuperLyricV4Service(runtime)

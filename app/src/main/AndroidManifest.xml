@@ -43,6 +43,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
+        <service
+            android:name="com.hchen.superlyricx.plugin.host.PluginHostService"
+            android:exported="true"
+            android:process=":plugin"
+            tools:ignore="ExportedService" />
     </application>
 
 </manifest>

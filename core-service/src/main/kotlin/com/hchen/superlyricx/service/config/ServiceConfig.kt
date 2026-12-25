@@ -39,6 +39,8 @@ object SlxPrefs {
     const val TX_GET_STATUS_JSON = 1
     const val TX_CLEAR_CACHE = 2
     const val TX_RELOAD_CONFIG = 3
+    const val TX_RELOAD_PLUGINS = 4
+    const val TX_GET_PLUGIN_RUNTIME_STATES = 5
 }
 
 data class EngineSettings(
@@ -52,6 +54,8 @@ data class EngineSettings(
 enum class EngineResolutionState {
     IDLE,
     NATIVE_API,
+    PLUGIN_HOLDING,
+    PLUGIN_RESOLVING,
     RESOLVING_METADATA,
     AUDIO_CAPTURING,
     MATCHED,
@@ -62,6 +66,7 @@ enum class EngineResolutionState {
 enum class EngineLyricSource {
     NONE,
     NATIVE_API,
+    PLUGIN,
     METADATA_ONLINE,
     SHAZAM,
     NETEASE_AFP,
@@ -77,6 +82,8 @@ data class EngineStatusSnapshot(
     val title: String = "",
     val artist: String = "",
     val updatedAtMs: Long = 0L,
+    val pluginId: String = "",
+    val pluginName: String = "",
 ) {
     fun toJson(): String = JSONObject().apply {
         put("activePackage", activePackage)
@@ -87,6 +94,8 @@ data class EngineStatusSnapshot(
         put("title", title)
         put("artist", artist)
         put("updatedAtMs", updatedAtMs)
+        if (pluginId.isNotEmpty()) put("pluginId", pluginId)
+        if (pluginName.isNotEmpty()) put("pluginName", pluginName)
     }.toString()
 
     companion object {
@@ -107,6 +116,8 @@ data class EngineStatusSnapshot(
                     title = obj.optString("title", ""),
                     artist = obj.optString("artist", ""),
                     updatedAtMs = obj.optLong("updatedAtMs", 0L),
+                    pluginId = obj.optString("pluginId", ""),
+                    pluginName = obj.optString("pluginName", ""),
                 )
             }.getOrNull()
         }

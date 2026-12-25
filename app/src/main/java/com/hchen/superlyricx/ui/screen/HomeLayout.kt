@@ -397,7 +397,11 @@ private fun EngineStatusCard(
             )
             StatusRow(
                 label = stringResource(R.string.engine_lyric_source),
-                value = status.lyricSource.name,
+                value = if (status.pluginName.isNotBlank()) {
+                    "${status.lyricSource.name} (${status.pluginName})"
+                } else {
+                    status.lyricSource.name
+                },
             )
             val offsetPrefix = if (status.offsetMs > 0L) "+" else ""
             StatusRow(

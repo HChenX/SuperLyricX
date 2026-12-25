@@ -14,6 +14,7 @@ import com.hchen.hooktool.entry.ModuleData;
 import com.hchen.hooktool.entry.ModuleEntrance;
 import com.hchen.hooktool.util.prefs.PrefsTool;
 import com.hchen.superlyricx.audio.AudioCapturePolicyHook;
+import com.hchen.superlyricx.plugin.app.AppHookPluginLoader;
 import com.hchen.superlyricx.service.config.SlxLog;
 import com.hchen.superlyricx.service.config.SlxPrefs;
 import com.hchen.superlyricx.service.core.SuperLyricSystemService;
@@ -62,14 +63,27 @@ public final class HookEntrance extends ModuleEntrance {
         String pkg = param.getPackageName();
         if ("android".equals(pkg) || BuildConfig.APPLICATION_ID.equals(pkg)) return;
 
+        ModuleData.setClassLoader(param.getClassLoader());
         SharedPreferences prefs = safeRemotePrefs();
         boolean hookBypassEnabled = prefs == null || prefs.getBoolean(SlxPrefs.KEY_HOOK_CAPTURE_BYPASS, true);
-        if (!hookBypassEnabled) {
+        if (hookBypassEnabled) {
+            AudioCapturePolicyHook.INSTANCE.installInAppProcess(param.getApplicationInfo());
+        } else {
             SlxLog.d(TAG, "Tier 2 audio capture hook disabled by config; skipping " + pkg);
-            return;
         }
-        ModuleData.setClassLoader(param.getClassLoader());
-        AudioCapturePolicyHook.INSTANCE.installInAppProcess(param.getApplicationInfo());
+
+        ClassLoader hostCl = HookEntrance.class.getClassLoader();
+        if (hostCl != null && param.getApplicationInfo() != null) {
+            AppHookPluginLoader.loadForPackage(
+                this,
+                pkg,
+                param.getApplicationInfo().processName != null ? param.getApplicationInfo().processName : pkg,
+                param.getClassLoader(),
+                param.getApplicationInfo(),
+                hostCl,
+                BuildConfig.VERSION_CODE
+            );
+        }
     }
 
     @Override

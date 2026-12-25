@@ -63,6 +63,11 @@ public class Application extends android.app.Application implements XposedServic
         return sRemotePreferences;
     }
 
+    @Nullable
+    public static XposedService getXposedService() {
+        return sXposedService;
+    }
+
     public static void addPrefsReadyListener(@NonNull Consumer<SharedPreferences> listener) {
         SharedPreferences remote;
         synchronized (PREFS_LOCK) {

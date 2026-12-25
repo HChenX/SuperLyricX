@@ -4,6 +4,7 @@
     <string name="app_details">Universal System Lyrics Engine</string>
 
     <string name="home">Home</string>
+    <string name="plugins">Plugins</string>
     <string name="api">API</string>
     <string name="about">About</string>
 
@@ -125,4 +126,50 @@
     <string name="telegram_channel">Telegram Channel</string>
     <string name="others">Others</string>
     <string name="project_url">Project Page</string>
+
+    <!-- Plugins & Store -->
+    <string name="plugins_tab_installed">Installed</string>
+    <string name="plugins_tab_store">Store</string>
+    <string name="plugins_import_local">Import .slxp</string>
+    <string name="plugins_refresh_store">Refresh Store</string>
+    <string name="plugins_registry_settings">Store Registry URL</string>
+    <string name="plugins_registry_hint">Enter custom index.json URL</string>
+    <string name="plugins_registry_reset">Reset Default</string>
+    <string name="plugins_empty_installed">No plugins installed</string>
+    <string name="plugins_empty_installed_summary">Browse the Store tab or import a local .slxp plugin package.</string>
+    <string name="plugins_empty_store">No matching plugins found</string>
+    <string name="plugins_loading_store">Loading plugin store index…</string>
+    <string name="plugins_store_error">Failed to load store: %1$s</string>
+    <string name="plugins_search_hint">Search plugins or target package…</string>
+    <string name="plugins_filter_all">All</string>
+    <string name="plugins_kind_app_hook">App Hook</string>
+    <string name="plugins_kind_resolver">Resolver</string>
+    <string name="plugins_kind_hybrid">Hybrid</string>
+    <string name="plugins_status_loaded">Active</string>
+    <string name="plugins_status_faulted">Faulted</string>
+    <string name="plugins_status_disabled">Disabled</string>
+    <string name="plugins_status_scope_needed">Scope Needed</string>
+    <string name="plugins_risk_banner_title">Third-Party Plugin Risk Notice</string>
+    <string name="plugins_risk_banner_body">Plugins execute third-party code (and App Hook plugins run inside targeted music apps). SuperLyricX does not audit or guarantee third-party plugins. Inspect source repositories and assess risks yourself before installing.</string>
+    <string name="plugins_risk_dialog_title">Confirm Plugin Installation</string>
+    <string name="plugins_risk_dialog_confirm">Accept Risk &amp; Install</string>
+    <string name="plugins_install">Install</string>
+    <string name="plugins_update">Update</string>
+    <string name="plugins_installed_badge">Installed</string>
+    <string name="plugins_installing">Installing plugin…</string>
+    <string name="plugins_install_success">Installed %1$s</string>
+    <string name="plugins_install_failed">Install failed: %1$s</string>
+    <string name="plugins_author">Author</string>
+    <string name="plugins_targets">Targets</string>
+    <string name="plugins_permissions">Permissions</string>
+    <string name="plugins_sha256">SHA-256</string>
+    <string name="plugins_priority_up">Higher Priority</string>
+    <string name="plugins_priority_down">Lower Priority</string>
+    <string name="plugins_request_scope">Request LSPosed Scope</string>
+    <string name="plugins_scope_requested">LSPosed scope approved. Force-stop and reopen the music app to activate.</string>
+    <string name="plugins_scope_failed">Scope request failed: %1$s</string>
+    <string name="plugins_settings_section">Plugin Settings</string>
+    <string name="plugins_uninstall">Uninstall</string>
+    <string name="plugins_last_error">Last Error</string>
+    <string name="plugins_any_app">All Music Apps (*)</string>
 </resources>
