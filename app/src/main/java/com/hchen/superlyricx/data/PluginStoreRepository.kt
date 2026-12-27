@@ -192,9 +192,9 @@ class PluginStoreRepository(
 
     companion object {
         const val DEFAULT_GITHUB_INDEX_URL =
-            "https://raw.githubusercontent.com/HChenX/SuperLyricX-Plugins/main/index.json"
+            "https://raw.githubusercontent.com/SuperLyricX-Plugins/submission/main/index.json"
         const val JSDELIVR_MIRROR_INDEX_URL =
-            "https://cdn.jsdelivr.net/gh/HChenX/SuperLyricX-Plugins@main/index.json"
+            "https://cdn.jsdelivr.net/gh/SuperLyricX-Plugins/submission@main/index.json"
 
         private const val STORE_PREFS = "superlyricx_plugin_store"
         private const val KEY_REGISTRY_URL = "registry_url"

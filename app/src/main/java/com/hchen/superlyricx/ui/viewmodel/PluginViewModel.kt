@@ -13,6 +13,7 @@ import com.hchen.superlyricx.plugin.fault.PluginRuntimeState
 import com.hchen.superlyricx.plugin.format.InstalledPluginRecord
 import com.hchen.superlyricx.plugin.format.PluginKind
 import com.hchen.superlyricx.plugin.format.PluginManifest
+import com.hchen.superlyricx.plugin.format.ScopeConflictDetector
 import com.hchen.superlyricx.plugin.format.SlxpArchiveValidator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,18 +24,36 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 sealed class PendingPluginInstall {
-    data class FromStore(val item: StorePluginItem) : PendingPluginInstall()
+    data class FromStore(
+        val item: StorePluginItem,
+        val conflicts: List<ScopeConflictDetector.ScopeConflict>,
+    ) : PendingPluginInstall()
+
     data class FromLocalFile(
         val stagedFile: File,
         val manifest: PluginManifest,
         val sha256: String,
+        val conflicts: List<ScopeConflictDetector.ScopeConflict>,
     ) : PendingPluginInstall()
 }
+
+data class PendingScopePrompt(
+    val pluginId: String,
+    val pluginName: String,
+    val missingPackages: List<String>,
+    val enableAfterApproval: Boolean,
+)
+
+data class PendingConflictEnablePrompt(
+    val record: InstalledPluginRecord,
+    val conflicts: List<ScopeConflictDetector.ScopeConflict>,
+)
 
 data class PluginUiState(
     val installed: List<InstalledPluginRecord> = emptyList(),
     val runtimeStates: Map<String, PluginRuntimeState> = emptyMap(),
     val activeScope: Set<String> = emptySet(),
+    val conflictsByPluginId: Map<String, List<ScopeConflictDetector.ScopeConflict>> = emptyMap(),
     val storeItems: List<StorePluginItem> = emptyList(),
     val storeDisclaimer: String = "",
     val storeRegistryUrl: String = PluginStoreRepository.DEFAULT_GITHUB_INDEX_URL,
@@ -42,6 +61,8 @@ data class PluginUiState(
     val isInstalling: Boolean = false,
     val storeError: String? = null,
     val pendingInstall: PendingPluginInstall? = null,
+    val pendingScopePrompt: PendingScopePrompt? = null,
+    val pendingConflictEnable: PendingConflictEnablePrompt? = null,
     val selectedKindFilter: PluginKind? = null,
     val searchQuery: String = "",
 )
@@ -79,6 +100,7 @@ class PluginViewModel(
                 installed = installed,
                 runtimeStates = states,
                 activeScope = scope,
+                conflictsByPluginId = computeConflictMap(installed),
             )
         }
     }
@@ -122,7 +144,24 @@ class PluginViewModel(
     }
 
     fun prepareStoreInstall(item: StorePluginItem) {
-        _state.value = _state.value.copy(pendingInstall = PendingPluginInstall.FromStore(item))
+        val candidateManifest = PluginManifest(
+            id = item.id,
+            name = item.name,
+            version = item.version,
+            versionCode = item.versionCode,
+            apiVersion = item.apiVersion,
+            minHostVersionCode = item.minHostVersionCode,
+            kind = item.kind,
+            targetPackages = item.targetPackages,
+        )
+        val conflicts = ScopeConflictDetector.detectConflicts(
+            candidate = candidateManifest,
+            others = _state.value.installed,
+            onlyEnabled = false,
+        )
+        _state.value = _state.value.copy(
+            pendingInstall = PendingPluginInstall.FromStore(item, conflicts),
+        )
     }
 
     fun prepareLocalImport(uri: Uri, onError: (String) -> Unit) {
@@ -131,11 +170,17 @@ class PluginViewModel(
             when (result) {
                 is SlxpArchiveValidator.ValidationResult.Valid -> {
                     if (file != null) {
+                        val conflicts = ScopeConflictDetector.detectConflicts(
+                            candidate = result.archive.manifest,
+                            others = _state.value.installed,
+                            onlyEnabled = false,
+                        )
                         _state.value = _state.value.copy(
                             pendingInstall = PendingPluginInstall.FromLocalFile(
                                 stagedFile = file,
                                 manifest = result.archive.manifest,
                                 sha256 = result.archive.sha256,
+                                conflicts = conflicts,
                             )
                         )
                     }
@@ -161,8 +206,11 @@ class PluginViewModel(
         _state.value = _state.value.copy(pendingInstall = null, isInstalling = true)
         viewModelScope.launch {
             val outcome = withContext(Dispatchers.IO) {
+                val currentScope = pluginRepo.currentLspScope()
                 when (pending) {
                     is PendingPluginInstall.FromStore -> {
+                        val needsScope = pending.item.kind != PluginKind.RESOLVER &&
+                            pending.item.targetPackages.any { it != "*" && it !in currentScope }
                         val downloaded = storeRepo.downloadPluginArchive(pending.item)
                         downloaded.fold(
                             onSuccess = { staged ->
@@ -171,6 +219,7 @@ class PluginViewModel(
                                         stagedFile = staged,
                                         expectedSha256 = pending.item.sha256,
                                         sourceUrl = pending.item.repoUrl,
+                                        initialEnabled = !needsScope,
                                     )
                                 } finally {
                                     staged.delete()
@@ -180,11 +229,14 @@ class PluginViewModel(
                         )
                     }
                     is PendingPluginInstall.FromLocalFile -> {
+                        val needsScope = pending.manifest.supportsAppHook &&
+                            pending.manifest.targetPackages.any { it != "*" && it !in currentScope }
                         try {
                             pluginRepo.installValidatedFile(
                                 stagedFile = pending.stagedFile,
                                 expectedSha256 = pending.sha256,
                                 sourceUrl = "local",
+                                initialEnabled = !needsScope,
                             )
                         } finally {
                             pending.stagedFile.delete()
@@ -195,17 +247,118 @@ class PluginViewModel(
             _state.value = _state.value.copy(isInstalling = false)
             refreshInstalledAndRuntime()
             outcome.fold(
-                onSuccess = { rec -> onResult(true, rec.manifest.name) },
+                onSuccess = { rec ->
+                    onResult(true, rec.manifest.name)
+                    if (rec.manifest.supportsAppHook) {
+                        val missing = missingScopesFor(rec)
+                        if (missing.isNotEmpty()) {
+                            _state.value = _state.value.copy(
+                                pendingScopePrompt = PendingScopePrompt(
+                                    pluginId = rec.manifest.id,
+                                    pluginName = rec.manifest.name,
+                                    missingPackages = missing,
+                                    enableAfterApproval = true,
+                                )
+                            )
+                        }
+                    }
+                },
                 onFailure = { err -> onResult(false, err.message ?: err.javaClass.simpleName) },
             )
         }
     }
 
-    fun setPluginEnabled(pluginId: String, enabled: Boolean) {
+    /**
+     * Handles user toggling a plugin switch:
+     * - Enabling: checks duplicate scope conflicts first, then actively prompts for missing
+     *   LSPosed scopes via libxposed 102 (`requestScope`) if the plugin uses `APP_HOOK`/`HYBRID`.
+     * - Disabling: disables immediately and removes unused hook scopes via `removeScope` (ref-counted).
+     */
+    fun onTogglePluginEnabled(
+        record: InstalledPluginRecord,
+        enabled: Boolean,
+        onScopeCleanup: (removed: List<String>, retained: List<String>) -> Unit,
+    ) {
+        if (!enabled) {
+            viewModelScope.launch {
+                val cleanup = withContext(Dispatchers.IO) { pluginRepo.setEnabled(record.manifest.id, false) }
+                _state.value = _state.value.copy(
+                    installed = cleanup.updatedRecords,
+                    conflictsByPluginId = computeConflictMap(cleanup.updatedRecords),
+                )
+                refreshInstalledAndRuntime()
+                if (cleanup.removedScopes.isNotEmpty() || cleanup.retainedScopes.isNotEmpty()) {
+                    onScopeCleanup(cleanup.removedScopes, cleanup.retainedScopes)
+                }
+            }
+            return
+        }
+
+        // Enabling: check conflict with currently enabled plugins
+        val conflicts = ScopeConflictDetector.detectConflicts(
+            candidate = record.manifest,
+            others = _state.value.installed,
+            onlyEnabled = true,
+        )
+        if (conflicts.isNotEmpty()) {
+            _state.value = _state.value.copy(
+                pendingConflictEnable = PendingConflictEnablePrompt(record, conflicts),
+            )
+            return
+        }
+        proceedEnableAfterConflictCheck(record)
+    }
+
+    fun dismissConflictEnablePrompt() {
+        _state.value = _state.value.copy(pendingConflictEnable = null)
+    }
+
+    fun confirmConflictEnable() {
+        val prompt = _state.value.pendingConflictEnable ?: return
+        _state.value = _state.value.copy(pendingConflictEnable = null)
+        proceedEnableAfterConflictCheck(prompt.record)
+    }
+
+    private fun proceedEnableAfterConflictCheck(record: InstalledPluginRecord) {
+        if (record.manifest.supportsAppHook) {
+            val missing = missingScopesFor(record)
+            if (missing.isNotEmpty()) {
+                _state.value = _state.value.copy(
+                    pendingScopePrompt = PendingScopePrompt(
+                        pluginId = record.manifest.id,
+                        pluginName = record.manifest.name,
+                        missingPackages = missing,
+                        enableAfterApproval = true,
+                    )
+                )
+                return
+            }
+        }
         viewModelScope.launch {
-            val updated = withContext(Dispatchers.IO) { pluginRepo.setEnabled(pluginId, enabled) }
-            _state.value = _state.value.copy(installed = updated)
+            val res = withContext(Dispatchers.IO) { pluginRepo.setEnabled(record.manifest.id, true) }
+            _state.value = _state.value.copy(
+                installed = res.updatedRecords,
+                conflictsByPluginId = computeConflictMap(res.updatedRecords),
+            )
             refreshInstalledAndRuntime()
+        }
+    }
+
+    fun dismissScopePrompt() {
+        _state.value = _state.value.copy(pendingScopePrompt = null)
+    }
+
+    fun confirmScopePrompt(onResult: (Boolean, String) -> Unit) {
+        val prompt = _state.value.pendingScopePrompt ?: return
+        _state.value = _state.value.copy(pendingScopePrompt = null)
+        pluginRepo.requestScopeForPackages(prompt.missingPackages) { ok, info ->
+            viewModelScope.launch {
+                if (ok && prompt.enableAfterApproval) {
+                    withContext(Dispatchers.IO) { pluginRepo.setEnabled(prompt.pluginId, true) }
+                }
+                refreshInstalledAndRuntime()
+                onResult(ok, info)
+            }
         }
     }
 
@@ -216,11 +369,20 @@ class PluginViewModel(
         }
     }
 
-    fun uninstallPlugin(pluginId: String) {
+    fun uninstallPlugin(
+        pluginId: String,
+        onScopeCleanup: (removed: List<String>, retained: List<String>) -> Unit,
+    ) {
         viewModelScope.launch {
-            val remaining = withContext(Dispatchers.IO) { pluginRepo.uninstall(pluginId) }
-            _state.value = _state.value.copy(installed = remaining)
+            val cleanup = withContext(Dispatchers.IO) { pluginRepo.uninstall(pluginId) }
+            _state.value = _state.value.copy(
+                installed = cleanup.updatedRecords,
+                conflictsByPluginId = computeConflictMap(cleanup.updatedRecords),
+            )
             refreshInstalledAndRuntime()
+            if (cleanup.removedScopes.isNotEmpty() || cleanup.retainedScopes.isNotEmpty()) {
+                onScopeCleanup(cleanup.removedScopes, cleanup.retainedScopes)
+            }
         }
     }
 
@@ -246,6 +408,26 @@ class PluginViewModel(
                 onResult(ok, msg)
             }
         }
+    }
+
+    private fun missingScopesFor(record: InstalledPluginRecord): List<String> {
+        val current = pluginRepo.currentLspScope()
+        return record.manifest.targetPackages
+            .filter { it.isNotBlank() && it != "*" && it !in current }
+    }
+
+    private fun computeConflictMap(
+        installed: List<InstalledPluginRecord>,
+    ): Map<String, List<ScopeConflictDetector.ScopeConflict>> {
+        val map = HashMap<String, List<ScopeConflictDetector.ScopeConflict>>()
+        for (rec in installed) {
+            if (!rec.enabled) continue
+            val conflicts = ScopeConflictDetector.detectConflicts(rec.manifest, installed, onlyEnabled = true)
+            if (conflicts.isNotEmpty()) {
+                map[rec.manifest.id] = conflicts
+            }
+        }
+        return map
     }
 }
 

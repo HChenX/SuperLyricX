@@ -224,7 +224,13 @@ public final class LyricRuntime {
             System::currentTimeMillis,
             Executors.newFixedThreadPool(2, daemonFactory("SLX-Fetch")),
             Executors.newSingleThreadExecutor(daemonFactory("SLX-Audio")),
-            mPluginCoordinator
+            mPluginCoordinator,
+            Executors.newSingleThreadScheduledExecutor(daemonFactory("SLX-PluginHold")),
+            key -> mCacheStore != null ? mCacheStore.getVerifiedOffset(key) : null,
+            (key, offset) -> {
+                if (mCacheStore != null) mCacheStore.putVerifiedOffset(key, offset);
+                return kotlin.Unit.INSTANCE;
+            }
         );
 
         this.mTracker.setOnProgressAdvanceListener(this::onLineAdvanced);

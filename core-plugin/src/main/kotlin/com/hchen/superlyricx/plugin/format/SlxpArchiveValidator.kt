@@ -221,6 +221,9 @@ object SlxpArchiveValidator {
         if (manifest.minHostVersionCode > hostVersionCode) {
             return "Requires SuperLyricX versionCode >= ${manifest.minHostVersionCode} (current: $hostVersionCode)"
         }
+        if (manifest.targetPackages.isEmpty()) {
+            return "All plugins must explicitly declare non-empty targetPackages (use [\"*\"] for universal resolver plugins)"
+        }
         for (pkg in manifest.targetPackages) {
             if (!PACKAGE_NAME_REGEX.matches(pkg)) {
                 return "Invalid target package name: '$pkg'"
@@ -234,8 +237,8 @@ object SlxpArchiveValidator {
             if (concreteTargets.isEmpty()) {
                 return "APP_HOOK / HYBRID plugin must declare at least one concrete targetPackage (wildcard '*' is disallowed for app hooks)"
             }
-            if (concreteTargets.any { it == "android" || it == "com.hchen.superlyricx" }) {
-                return "APP_HOOK plugin cannot target system_server ('android') or SuperLyricX itself"
+            if (concreteTargets.any { it == "android" || it == "system" || it == "com.hchen.superlyricx" }) {
+                return "APP_HOOK plugin cannot target system_server ('android'/'system') or SuperLyricX itself"
             }
         }
         if (manifest.supportsResolver) {

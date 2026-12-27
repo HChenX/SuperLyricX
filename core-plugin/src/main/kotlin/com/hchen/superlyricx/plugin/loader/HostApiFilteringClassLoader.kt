@@ -39,6 +39,8 @@ class HostApiFilteringClassLoader(
     companion object {
         private val BLOCKED_PREFIXES = arrayOf(
             "com.hchen.superlyricapi.",
+            "com.hchen.hooktool.util.prefs.",
+            "com.hchen.hooktool.entry.",
         )
 
         private val PLATFORM_PREFIXES = arrayOf(
@@ -56,6 +58,12 @@ class HostApiFilteringClassLoader(
             "com.hchen.superlyricx.plugin.api.",
             "io.github.libxposed.api.",
             "org.luckypray.dexkit.",
+            "com.hchen.hooktool.kt.",
+            "com.hchen.hooktool.hook.",
+            "com.hchen.hooktool.reflect.",
+            "com.hchen.hooktool.host.",
+            "com.hchen.hooktool.config.",
+            "com.hchen.hooktool.log.",
             "kotlin.",
             "kotlinx.",
             "androidx.annotation.",

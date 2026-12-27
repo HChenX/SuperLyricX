@@ -38,6 +38,8 @@ android {
 dependencies {
     compileOnly(libs.api)
     compileOnly(libs.dexkit)
+    compileOnly(libs.hooktool.kt)
+    compileOnly(libs.hooktool.xposed)
     implementation(libs.annotation)
 
     testImplementation(platform(libs.junit.bom))

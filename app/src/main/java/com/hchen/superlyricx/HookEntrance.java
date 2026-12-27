@@ -13,9 +13,7 @@ import com.hchen.hooktool.config.HookConfig;
 import com.hchen.hooktool.entry.ModuleData;
 import com.hchen.hooktool.entry.ModuleEntrance;
 import com.hchen.hooktool.util.prefs.PrefsTool;
-import com.hchen.superlyricx.audio.AudioCapturePolicyHook;
 import com.hchen.superlyricx.plugin.app.AppHookPluginLoader;
-import com.hchen.superlyricx.service.config.SlxLog;
 import com.hchen.superlyricx.service.config.SlxPrefs;
 import com.hchen.superlyricx.service.core.SuperLyricSystemService;
 
@@ -24,8 +22,9 @@ import java.util.Set;
 /**
  * LSPosed module entrance for SuperLyricX.
  *
- * Installs universal system_server services and optional generic Tier 2 Java audio capture
- * policy hooks without any app-specific reverse-engineering branches.
+ * Core module hooks live exclusively in `system_server` (`system` scope).
+ * Third-party music app processes are entered strictly on demand when the user installs and
+ * enables an `APP_HOOK` / `HYBRID` `.slxp` plugin targeting that package.
  */
 public final class HookEntrance extends ModuleEntrance {
     private static final String TAG = "SuperLyricX";
@@ -64,14 +63,6 @@ public final class HookEntrance extends ModuleEntrance {
         if ("android".equals(pkg) || BuildConfig.APPLICATION_ID.equals(pkg)) return;
 
         ModuleData.setClassLoader(param.getClassLoader());
-        SharedPreferences prefs = safeRemotePrefs();
-        boolean hookBypassEnabled = prefs == null || prefs.getBoolean(SlxPrefs.KEY_HOOK_CAPTURE_BYPASS, true);
-        if (hookBypassEnabled) {
-            AudioCapturePolicyHook.INSTANCE.installInAppProcess(param.getApplicationInfo());
-        } else {
-            SlxLog.d(TAG, "Tier 2 audio capture hook disabled by config; skipping " + pkg);
-        }
-
         ClassLoader hostCl = HookEntrance.class.getClassLoader();
         if (hostCl != null && param.getApplicationInfo() != null) {
             AppHookPluginLoader.loadForPackage(

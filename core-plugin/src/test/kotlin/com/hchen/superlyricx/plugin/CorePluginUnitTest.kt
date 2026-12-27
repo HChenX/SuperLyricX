@@ -2,7 +2,10 @@ package com.hchen.superlyricx.plugin
 
 import com.hchen.superlyricx.plugin.fault.PluginCircuitBreaker
 import com.hchen.superlyricx.plugin.fault.PluginRuntimeStatus
+import com.hchen.superlyricx.plugin.format.InstalledPluginRecord
 import com.hchen.superlyricx.plugin.format.PluginKind
+import com.hchen.superlyricx.plugin.format.PluginManifest
+import com.hchen.superlyricx.plugin.format.ScopeConflictDetector
 import com.hchen.superlyricx.plugin.format.SlxpArchiveValidator
 import com.hchen.superlyricx.plugin.loader.HostApiFilteringClassLoader
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -63,7 +66,7 @@ class CorePluginUnitTest {
     }
 
     @Test
-    fun validatorRejectsZipSlipMissingDexAndWildcardAppHook() {
+    fun validatorRejectsZipSlipMissingDexEmptyResolverScopeAndWildcardAppHook() {
         val goodManifest = """
             {
               "schemaVersion": 1,
@@ -74,6 +77,7 @@ class CorePluginUnitTest {
               "apiVersion": 1,
               "minHostVersionCode": 100,
               "kind": "RESOLVER",
+              "targetPackages": ["*"],
               "entries": { "resolver": "com.example.slx.bad.Resolver" }
             }
         """.trimIndent().toByteArray(StandardCharsets.UTF_8)
@@ -90,6 +94,26 @@ class CorePluginUnitTest {
 
         val noDex = buildZip("nodex.slxp", mapOf("manifest.json" to goodManifest))
         assertTrue(SlxpArchiveValidator.validateFile(noDex, 100) is SlxpArchiveValidator.ValidationResult.Invalid)
+
+        val emptyScopeResolver = """
+            {
+              "schemaVersion": 1,
+              "id": "com.example.slx.noscope",
+              "name": "NoScope",
+              "version": "1.0.0",
+              "versionCode": 1,
+              "apiVersion": 1,
+              "minHostVersionCode": 100,
+              "kind": "RESOLVER",
+              "targetPackages": [],
+              "entries": { "resolver": "com.example.slx.noscope.Resolver" }
+            }
+        """.trimIndent().toByteArray(StandardCharsets.UTF_8)
+        val noScopeFile = buildZip(
+            "noscope.slxp",
+            mapOf("manifest.json" to emptyScopeResolver, "classes.dex" to byteArrayOf(1)),
+        )
+        assertTrue(SlxpArchiveValidator.validateFile(noScopeFile, 100) is SlxpArchiveValidator.ValidationResult.Invalid)
 
         val wildcardHookManifest = """
             {
@@ -113,15 +137,92 @@ class CorePluginUnitTest {
     }
 
     @Test
-    fun filteringClassLoaderBlocksSuperLyricApiAndInternalsWhileAllowingApiAndDexKit() {
+    fun filteringClassLoaderBlocksSuperLyricApiAndPrefsWhileAllowingHookToolAndDexKit() {
         assertTrue(HostApiFilteringClassLoader.isExplicitlyBlocked("com.hchen.superlyricapi.SuperLyric"))
         assertTrue(HostApiFilteringClassLoader.isExplicitlyBlocked("com.hchen.superlyricapi.v4.ISuperLyricService"))
         assertTrue(HostApiFilteringClassLoader.isExplicitlyBlocked("com.hchen.superlyricx.service.core.LyricRuntime"))
+        assertTrue(HostApiFilteringClassLoader.isExplicitlyBlocked("com.hchen.hooktool.util.prefs.PrefsTool"))
+        assertTrue(HostApiFilteringClassLoader.isExplicitlyBlocked("com.hchen.hooktool.entry.ModuleEntrance"))
 
         assertFalse(HostApiFilteringClassLoader.isExplicitlyBlocked("com.hchen.superlyricx.plugin.api.PluginLyricDoc"))
         assertTrue(HostApiFilteringClassLoader.isAllowedHostContract("com.hchen.superlyricx.plugin.api.PluginLyricDoc"))
         assertTrue(HostApiFilteringClassLoader.isAllowedHostContract("org.luckypray.dexkit.DexKitBridge"))
         assertTrue(HostApiFilteringClassLoader.isAllowedHostContract("io.github.libxposed.api.XposedInterface"))
+        assertTrue(HostApiFilteringClassLoader.isAllowedHostContract("com.hchen.hooktool.kt.HookKt"))
+        assertTrue(HostApiFilteringClassLoader.isAllowedHostContract("com.hchen.hooktool.reflect.Reflect"))
+        assertTrue(HostApiFilteringClassLoader.isAllowedHostContract("com.hchen.hooktool.hook.HookFactory"))
+    }
+
+    @Test
+    fun scopeConflictDetectorAndRefCountedRemovalWorkAccurately() {
+        val appleHook1 = InstalledPluginRecord(
+            manifest = PluginManifest(
+                id = "com.demo.apple1",
+                name = "Apple 1",
+                version = "1.0",
+                versionCode = 1,
+                kind = PluginKind.APP_HOOK,
+                targetPackages = listOf("com.apple.android.music", "com.spotify.music"),
+                appHookEntry = "com.demo.apple1.Hook",
+            ),
+            sha256 = "a",
+            enabled = true,
+            priority = 10,
+            installedAtMs = 1L,
+        )
+        val appleHook2 = InstalledPluginRecord(
+            manifest = PluginManifest(
+                id = "com.demo.apple2",
+                name = "Apple 2",
+                version = "1.0",
+                versionCode = 1,
+                kind = PluginKind.APP_HOOK,
+                targetPackages = listOf("com.apple.android.music"),
+                appHookEntry = "com.demo.apple2.Hook",
+            ),
+            sha256 = "b",
+            enabled = true,
+            priority = 20,
+            installedAtMs = 2L,
+        )
+        val universalResolver = InstalledPluginRecord(
+            manifest = PluginManifest(
+                id = "com.demo.resolver",
+                name = "Universal",
+                version = "1.0",
+                versionCode = 1,
+                kind = PluginKind.RESOLVER,
+                targetPackages = listOf("*"),
+                resolverEntry = "com.demo.resolver.Resolver",
+            ),
+            sha256 = "c",
+            enabled = true,
+            priority = 30,
+            installedAtMs = 3L,
+        )
+
+        val conflicts = ScopeConflictDetector.detectConflicts(appleHook1.manifest, listOf(appleHook1, appleHook2, universalResolver))
+        assertEquals(2, conflicts.size)
+        assertEquals(listOf("com.apple.android.music"), conflicts[0].overlappingPackages)
+        assertFalse(conflicts[0].isWildcardOverlap)
+        assertTrue(conflicts[1].isWildcardOverlap)
+
+        // Disabling/uninstalling appleHook1 while appleHook2 is still enabled removes Spotify, retains Apple Music
+        val plan = ScopeConflictDetector.computeRemovableHookScopes(
+            target = appleHook1,
+            remainingRecords = listOf(appleHook2, universalResolver),
+            currentLspScope = setOf("system", "com.apple.android.music", "com.spotify.music"),
+        )
+        assertEquals(listOf("com.spotify.music"), plan.toRemove)
+        assertEquals(listOf("com.apple.android.music"), plan.retainedInUse)
+
+        // Disabling/uninstalling universalResolver NEVER removes any LSPosed scope
+        val resolverPlan = ScopeConflictDetector.computeRemovableHookScopes(
+            target = universalResolver,
+            remainingRecords = emptyList(),
+            currentLspScope = setOf("system", "com.apple.android.music"),
+        )
+        assertTrue(resolverPlan.toRemove.isEmpty())
     }
 
     @Test

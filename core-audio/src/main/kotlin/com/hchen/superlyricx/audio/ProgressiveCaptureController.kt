@@ -21,7 +21,37 @@ data class CaptureWindow(
     val sampleRate: Int,
     val windowStartPlaybackPosMs: Long,
     val captureWallMs: Long,
+    val windowEndPlaybackPosMs: Long = windowStartPlaybackPosMs,
+    val windowElapsedWallMs: Long = 0L,
+    val stalledMs: Long = 0L,
 ) {
+    val pcmDurationMs: Long
+        get() = if (sampleRate > 0) (pcmMono.size.toLong() * 1_000L) / sampleRate else 0L
+
+    /**
+     * Validates that player position, wall clock, and captured PCM length advanced continuously
+     * without buffering stalls, pauses, or user seeks that would fabricate a 1–3s offset glitch.
+     */
+    fun isTimingReliable(playbackSpeed: Float = 1f, trackDurationMs: Long = 0L): Boolean {
+        val pcmDur = pcmDurationMs
+        if (pcmDur < 1_000L) return false
+        if (stalledMs > MAX_ALLOWED_STALL_MS) return false
+        if (trackDurationMs >= 25_000L && windowStartPlaybackPosMs < MIN_RELIABLE_START_POS_MS) {
+            return false
+        }
+        if (windowElapsedWallMs > 0L) {
+            val wallDrift = kotlin.math.abs(windowElapsedWallMs - pcmDur)
+            if (wallDrift > MAX_WALL_DRIFT_MS) return false
+        }
+        val posDelta = windowEndPlaybackPosMs - windowStartPlaybackPosMs
+        if (windowEndPlaybackPosMs > windowStartPlaybackPosMs) {
+            val speed = if (playbackSpeed.isFinite() && playbackSpeed > 0.25f) playbackSpeed else 1f
+            val expectedPosDelta = (pcmDur * speed).toLong()
+            if (kotlin.math.abs(posDelta - expectedPosDelta) > MAX_POS_DRIFT_MS) return false
+        }
+        return true
+    }
+
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is CaptureWindow) return false
@@ -30,6 +60,9 @@ data class CaptureWindow(
             sampleRate == other.sampleRate &&
             windowStartPlaybackPosMs == other.windowStartPlaybackPosMs &&
             captureWallMs == other.captureWallMs &&
+            windowEndPlaybackPosMs == other.windowEndPlaybackPosMs &&
+            windowElapsedWallMs == other.windowElapsedWallMs &&
+            stalledMs == other.stalledMs &&
             pcmMono.contentEquals(other.pcmMono)
     }
 
@@ -40,7 +73,17 @@ data class CaptureWindow(
         result = 31 * result + sampleRate
         result = 31 * result + windowStartPlaybackPosMs.hashCode()
         result = 31 * result + captureWallMs.hashCode()
+        result = 31 * result + windowEndPlaybackPosMs.hashCode()
+        result = 31 * result + windowElapsedWallMs.hashCode()
+        result = 31 * result + stalledMs.hashCode()
         return result
+    }
+
+    companion object {
+        const val MAX_POS_DRIFT_MS = 350L
+        const val MAX_WALL_DRIFT_MS = 450L
+        const val MAX_ALLOWED_STALL_MS = 300L
+        const val MIN_RELIABLE_START_POS_MS = 5_000L
     }
 }
 
@@ -118,10 +161,14 @@ class ProgressiveCaptureController(
             val maxSilentSamples = (maxSilentWaitMs * sampleRate) / 1000L
             var accumulatedAfterGate = 0L
             var windowStartPosMs = -1L
+            var gateOpenWallMs = 0L
+            var stalledMs = 0L
             var nextStage = 0
 
             while (active.get() && activeEpoch.get() == epoch && nextStage < windowMilestonesMs.size) {
+                val readStartWall = wallClockMs()
                 val read = source.read(chunk, 0, chunk.size)
+                val readWallCost = (wallClockMs() - readStartWall).coerceAtLeast(0L)
                 if (read <= 0) break
 
                 if (activeEpoch.get() != epoch || !active.get()) break
@@ -137,6 +184,12 @@ class ProgressiveCaptureController(
                     }
                     speechGatePassed = true
                     windowStartPosMs = playbackPositionProvider().coerceAtLeast(0L)
+                    gateOpenWallMs = wallClockMs()
+                } else {
+                    val expectedChunkMs = (read.toLong() * 1_000L) / sampleRate
+                    if (readWallCost > expectedChunkMs + 80L) {
+                        stalledMs += (readWallCost - expectedChunkMs)
+                    }
                 }
 
                 ring.append(chunk, 0, read)
@@ -146,7 +199,9 @@ class ProgressiveCaptureController(
                 if (accumulatedAfterGate >= targetSamples) {
                     val pcmSnapshot = ring.snapshotLatest(targetSamples.toInt())
                     val actualWindowMs = (pcmSnapshot.size.toLong() * 1000L) / sampleRate
-                    val liveEndPosMs = playbackPositionProvider()
+                    val liveEndPosMs = playbackPositionProvider().coerceAtLeast(0L)
+                    val nowWall = wallClockMs()
+                    val elapsedWall = if (gateOpenWallMs > 0L) (nowWall - gateOpenWallMs).coerceAtLeast(0L) else 0L
                     val refinedStartPosMs = if (liveEndPosMs >= actualWindowMs && liveEndPosMs > windowStartPosMs) {
                         (liveEndPosMs - actualWindowMs).coerceAtLeast(0L)
                     } else {
@@ -158,7 +213,10 @@ class ProgressiveCaptureController(
                         pcmMono = pcmSnapshot,
                         sampleRate = sampleRate,
                         windowStartPlaybackPosMs = refinedStartPosMs,
-                        captureWallMs = wallClockMs(),
+                        captureWallMs = nowWall,
+                        windowEndPlaybackPosMs = liveEndPosMs,
+                        windowElapsedWallMs = elapsedWall,
+                        stalledMs = stalledMs,
                     )
                     nextStage++
                     if (activeEpoch.get() != epoch || !active.get()) break

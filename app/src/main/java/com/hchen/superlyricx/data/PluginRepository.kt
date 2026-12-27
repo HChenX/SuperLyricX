@@ -8,6 +8,7 @@ import android.util.Log
 import androidx.core.content.edit
 import com.hchen.superlyricx.BuildConfig
 import com.hchen.superlyricx.plugin.format.InstalledPluginRecord
+import com.hchen.superlyricx.plugin.format.ScopeConflictDetector
 import com.hchen.superlyricx.plugin.format.SlxpArchiveValidator
 import com.hchen.superlyricx.plugin.ipc.PluginIpcProtocol
 import com.hchen.superlyricx.ui.Application
@@ -78,10 +79,17 @@ class PluginRepository(
         }
     }
 
+    data class ScopeCleanupResult(
+        val updatedRecords: List<InstalledPluginRecord>,
+        val removedScopes: List<String>,
+        val retainedScopes: List<String>,
+    )
+
     fun installValidatedFile(
         stagedFile: File,
         expectedSha256: String? = null,
         sourceUrl: String = "",
+        initialEnabled: Boolean = true,
     ): Result<InstalledPluginRecord> {
         val validation = SlxpArchiveValidator.validateFile(
             file = stagedFile,
@@ -111,7 +119,7 @@ class PluginRepository(
             val existing = listInstalled().toMutableList()
             val prevIndex = existing.indexOfFirst { it.manifest.id == manifest.id }
             val priority = if (prevIndex >= 0) existing[prevIndex].priority else (existing.maxOfOrNull { it.priority } ?: 0) + 10
-            val enabled = if (prevIndex >= 0) existing[prevIndex].enabled else true
+            val enabled = if (prevIndex >= 0) existing[prevIndex].enabled else initialEnabled
             val record = InstalledPluginRecord(
                 manifest = manifest,
                 sha256 = valid.sha256,
@@ -134,12 +142,23 @@ class PluginRepository(
         }
     }
 
-    fun setEnabled(pluginId: String, enabled: Boolean): List<InstalledPluginRecord> {
-        val updated = listInstalled().map {
+    fun setEnabled(pluginId: String, enabled: Boolean): ScopeCleanupResult {
+        val current = listInstalled()
+        val target = current.firstOrNull { it.manifest.id == pluginId }
+        val updated = current.map {
             if (it.manifest.id == pluginId) it.copy(enabled = enabled) else it
         }
         persistRegistry(updated)
-        return updated
+        if (!enabled && target != null) {
+            val plan = ScopeConflictDetector.computeRemovableHookScopes(
+                target = target,
+                remainingRecords = updated,
+                currentLspScope = currentLspScope(),
+            )
+            val removed = removeScopesFromLsp(plan.toRemove)
+            return ScopeCleanupResult(updated, removed, plan.retainedInUse)
+        }
+        return ScopeCleanupResult(updated, emptyList(), emptyList())
     }
 
     fun movePriority(pluginId: String, delta: Int): List<InstalledPluginRecord> {
@@ -156,11 +175,20 @@ class PluginRepository(
         return reindexed
     }
 
-    fun uninstall(pluginId: String): List<InstalledPluginRecord> {
+    fun uninstall(pluginId: String): ScopeCleanupResult {
         val current = listInstalled()
         val target = current.firstOrNull { it.manifest.id == pluginId }
         val remaining = current.filterNot { it.manifest.id == pluginId }
+        var removedScopes: List<String> = emptyList()
+        var retainedScopes: List<String> = emptyList()
         if (target != null) {
+            val plan = ScopeConflictDetector.computeRemovableHookScopes(
+                target = target,
+                remainingRecords = remaining,
+                currentLspScope = currentLspScope(),
+            )
+            removedScopes = removeScopesFromLsp(plan.toRemove)
+            retainedScopes = plan.retainedInUse
             if (target.localFilePath.isNotBlank()) {
                 try {
                     File(target.localFilePath).parentFile?.deleteRecursively()
@@ -176,7 +204,19 @@ class PluginRepository(
             clearPluginConfig(pluginId)
         }
         persistRegistry(remaining)
-        return remaining
+        return ScopeCleanupResult(remaining, removedScopes, retainedScopes)
+    }
+
+    private fun removeScopesFromLsp(packages: List<String>): List<String> {
+        if (packages.isEmpty()) return emptyList()
+        val service = Application.getXposedService() ?: return emptyList()
+        return try {
+            service.removeScope(packages)
+            packages
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to remove LSPosed scopes $packages", t)
+            emptyList()
+        }
     }
 
     fun getSettingValue(pluginId: String, key: String, defaultValue: String): String {

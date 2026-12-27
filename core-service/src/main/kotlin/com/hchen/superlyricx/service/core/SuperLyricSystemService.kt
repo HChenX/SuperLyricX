@@ -10,6 +10,7 @@ import com.hchen.hooktool.kt.argOrNull
 import com.hchen.hooktool.kt.hook
 import com.hchen.hooktool.reflect.Reflect
 import com.hchen.hooktool.util.prefs.PrefsTool
+import com.hchen.superlyricx.audio.AudioCapturePolicyHook
 import com.hchen.superlyricx.network.recognition.RecognitionEngineMode
 import com.hchen.superlyricx.plugin.ipc.PluginIpcProtocol
 import com.hchen.superlyricx.service.config.EngineSettings
@@ -38,6 +39,7 @@ class SuperLyricSystemService(
             HookConfig.setLogLevel(HookConfig.LOG_D)
         }
         val cl = param.classLoader
+        AudioCapturePolicyHook.installInSystemServer(cl) { sCachedSettings.hookCaptureBypassEnabled }
 
         hook("com.android.server.am.ActivityManagerService", cl) {
             onMissing(MissingPolicy.REPORT)

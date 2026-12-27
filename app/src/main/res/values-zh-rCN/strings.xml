@@ -36,7 +36,7 @@
     <string name="setting_privileged_capture">特权音频捕获</string>
     <string name="setting_privileged_capture_summary">仅在污染、未命中或需对齐时按需短时内存采样</string>
     <string name="setting_hook_capture_bypass">解除禁录限制</string>
-    <string name="setting_hook_capture_bypass_summary">通用改写音频捕获策略，无需逐应用适配</string>
+    <string name="setting_hook_capture_bypass_summary">在系统框架内全局改写音频捕获策略，无需勾选任何音乐软件作用域</string>
     <string name="setting_recognition_engine">听歌识曲</string>
     <string name="recognition_mode_dual">双路（AFP + Shazam）</string>
     <string name="recognition_mode_shazam">Shazam</string>
@@ -147,6 +147,16 @@
     <string name="plugins_status_faulted">已熔断</string>
     <string name="plugins_status_disabled">已停用</string>
     <string name="plugins_status_scope_needed">需添加作用域</string>
+    <string name="plugins_status_conflict">作用域冲突</string>
+    <string name="plugins_scope_prompt_title">申请 LSPosed 作用域</string>
+    <string name="plugins_scope_prompt_summary">插件「%1$s」需要 Hook 以下应用才能正常工作，是否立即通过 LSPosed 主动申请添加作用域？</string>
+    <string name="plugins_scope_prompt_confirm">确认申请作用域</string>
+    <string name="plugins_conflict_title">重复作用域冲突提示</string>
+    <string name="plugins_conflict_summary">检测到与已启用插件存在重叠作用域：%1$s。同时启用可能导致行为冲突（将按优先级仲裁），是否仍要启用？</string>
+    <string name="plugins_conflict_enable_confirm">仍要启用</string>
+    <string name="plugins_conflict_install_warning">作用域重叠提示：与现有插件 %1$s 存在重复作用域，同时启用可能冲突</string>
+    <string name="plugins_scope_removed_toast">已自动移除不再使用的作用域：%1$s</string>
+    <string name="plugins_scope_retained_toast">以下作用域仍被其他已启用插件共用，已保留：%1$s</string>
     <string name="plugins_risk_banner_title">第三方插件风险提示</string>
     <string name="plugins_risk_banner_body">插件包含第三方可执行代码（应用 Hook 插件会在目标音乐软件进程内运行）。SuperLyricX 不对第三方插件的安全性与稳定性负责，请自行审核源码仓库并区分风险。</string>
     <string name="plugins_risk_dialog_title">确认安装第三方插件</string>

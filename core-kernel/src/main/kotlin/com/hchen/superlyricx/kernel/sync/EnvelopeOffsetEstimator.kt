@@ -30,16 +30,17 @@ object EnvelopeOffsetEstimator {
     const val DEFAULT_SAMPLE_RATE = 16_000
     const val FRAME_MS = 50
     const val DEFAULT_MAX_SHIFT_MS = 4_000L
-    const val MIN_CORRELATION = 0.50
-    const val MIN_PROMINENCE_RATIO = 1.50
+    const val MIN_CORRELATION = 0.55
+    const val MIN_PROMINENCE_RATIO = 1.65
     private const val MIN_DUTY_CYCLE = 0.20
     private const val MAX_DUTY_CYCLE = 0.80
     private const val MIN_TRANSITIONS = 2
-    private const val MIN_GAIN_OVER_ZERO = 0.15
+    private const val MIN_GAIN_OVER_ZERO = 0.20
     private const val PEAK_EXCLUSION_FRAMES = 15 // +/- 750ms around primary peak
     private const val WORD_BRIDGE_GAP_MS = 180L
     private const val CALIBRATION_SCAN_STEP_MS = 500L
-    private const val CALIBRATION_SCAN_HORIZON_MS = 60_000L
+    private const val CALIBRATION_SCAN_HORIZON_MS = 90_000L
+    const val DEFAULT_HEAD_GUARD_MS = 8_000L
 
     internal val CREDIT_LINE_REGEX = Regex(
         """^\s*(?:词|曲|作词|作曲|编曲|混音|制作|母带|和音|录音|监制|原唱|翻唱|演唱|演奏|合声|吉他|贝斯|鼓|弦乐|钢琴|OP|SP|Lyrics?|Composed?|Arranged?|Mixed?|Produced?)(?:\s*/\s*\S+)?\s*[:：]""",
@@ -164,8 +165,10 @@ object EnvelopeOffsetEstimator {
     }
 
     /**
-     * Computes a vocal-band (300Hz–3400Hz) energy envelope via a lightweight 2nd-order
-     * cascaded high-pass (300Hz) + low-pass (3400Hz) biquad filter followed by frame RMS.
+     * Computes a 3-band vocal-dominance envelope contrasting core vocal formants (350–2800Hz)
+     * against low-frequency drums/bass (60–250Hz) and high-frequency cymbals/noise (4000–7500Hz).
+     *
+     * Suppresses non-vocal instrumental intros while keeping vocal onsets and breath gaps sharp.
      */
     internal fun extractVocalBandEnvelope(
         pcmMono: FloatArray,
@@ -174,48 +177,57 @@ object EnvelopeOffsetEstimator {
         frameCount: Int,
     ): DoubleArray {
         val totalSamples = frameCount * samplesPerFrame
-        val hp = biquadHighPass(300.0, sampleRate.toDouble())
-        val lp = biquadLowPass(3400.0, sampleRate.toDouble())
+        val sr = sampleRate.toDouble()
+        val vocalHp = biquadHighPass(350.0, sr)
+        val vocalLp = biquadLowPass(2800.0, sr)
+        val lowLp = biquadLowPass(250.0, sr)
+        val highHp = biquadHighPass(4000.0, sr)
 
-        var hx1 = 0.0
-        var hx2 = 0.0
-        var hy1 = 0.0
-        var hy2 = 0.0
-        var lx1 = 0.0
-        var lx2 = 0.0
-        var ly1 = 0.0
-        var ly2 = 0.0
+        var vhx1 = 0.0; var vhx2 = 0.0; var vhy1 = 0.0; var vhy2 = 0.0
+        var vlx1 = 0.0; var vlx2 = 0.0; var vly1 = 0.0; var vly2 = 0.0
+        var llx1 = 0.0; var llx2 = 0.0; var lly1 = 0.0; var lly2 = 0.0
+        var hhx1 = 0.0; var hhx2 = 0.0; var hhy1 = 0.0; var hhy2 = 0.0
 
         val envelope = DoubleArray(frameCount)
         var frameIdx = 0
         var inFrame = 0
-        var sumSq = 0.0
+        var sumVocalSq = 0.0
+        var sumLowSq = 0.0
+        var sumHighSq = 0.0
 
         for (i in 0 until totalSamples) {
             val x = pcmMono[i].toDouble()
-            val hOut = hp.b0 * x + hp.b1 * hx1 + hp.b2 * hx2 - hp.a1 * hy1 - hp.a2 * hy2
-            hx2 = hx1
-            hx1 = x
-            hy2 = hy1
-            hy1 = hOut
 
-            val lOut = lp.b0 * hOut + lp.b1 * lx1 + lp.b2 * lx2 - lp.a1 * ly1 - lp.a2 * ly2
-            lx2 = lx1
-            lx1 = hOut
-            ly2 = ly1
-            ly1 = lOut
+            val vh = vocalHp.b0 * x + vocalHp.b1 * vhx1 + vocalHp.b2 * vhx2 - vocalHp.a1 * vhy1 - vocalHp.a2 * vhy2
+            vhx2 = vhx1; vhx1 = x; vhy2 = vhy1; vhy1 = vh
 
-            sumSq += lOut * lOut
+            val vl = vocalLp.b0 * vh + vocalLp.b1 * vlx1 + vocalLp.b2 * vlx2 - vocalLp.a1 * vly1 - vocalLp.a2 * vly2
+            vlx2 = vlx1; vlx1 = vh; vly2 = vly1; vly1 = vl
+
+            val ll = lowLp.b0 * x + lowLp.b1 * llx1 + lowLp.b2 * llx2 - lowLp.a1 * lly1 - lowLp.a2 * lly2
+            llx2 = llx1; llx1 = x; lly2 = lly1; lly1 = ll
+
+            val hh = highHp.b0 * x + highHp.b1 * hhx1 + highHp.b2 * hhx2 - highHp.a1 * hhy1 - highHp.a2 * hhy2
+            hhx2 = hhx1; hhx1 = x; hhy2 = hhy1; hhy1 = hh
+
+            sumVocalSq += vl * vl
+            sumLowSq += ll * ll
+            sumHighSq += hh * hh
             inFrame++
             if (inFrame == samplesPerFrame) {
-                envelope[frameIdx++] = sqrt(sumSq / samplesPerFrame)
-                sumSq = 0.0
+                val eVocal = sqrt(sumVocalSq / samplesPerFrame)
+                val eLow = sqrt(sumLowSq / samplesPerFrame)
+                val eHigh = sqrt(sumHighSq / samplesPerFrame)
+                val dominance = eVocal / (eVocal + 0.5 * eLow + 0.5 * eHigh + 1e-6)
+                envelope[frameIdx++] = dominance * sqrt(eVocal)
+                sumVocalSq = 0.0
+                sumLowSq = 0.0
+                sumHighSq = 0.0
                 inFrame = 0
             }
         }
 
-        // Convert to soft binary/compressed vocal activity envelope via adaptive threshold
-        // to align cleanly with the 0/1 lyric activity curve.
+        // Convert to normalized soft vocal activity envelope via percentile range scaling.
         val sorted = envelope.copyOf().also { it.sort() }
         val floor = sorted[(frameCount * 0.25).toInt().coerceIn(0, frameCount - 1)]
         val peak = sorted[(frameCount * 0.90).toInt().coerceIn(0, frameCount - 1)]
@@ -224,6 +236,133 @@ object EnvelopeOffsetEstimator {
             envelope[i] = ((envelope[i] - floor) / range).coerceIn(0.0, 1.0)
         }
         return envelope
+    }
+
+    /**
+     * Zero-network local consistency check for a fingerprint-proposed offset: verifies that
+     * shifting the lyric timeline by [candidateOffsetMs] does not grossly contradict the actual
+     * vocal-dominance envelope compared to `0ms`.
+     */
+    fun verifyOffsetConsistency(
+        pcmMono: FloatArray,
+        sampleRate: Int = DEFAULT_SAMPLE_RATE,
+        windowStartMs: Long,
+        doc: LyricDoc,
+        candidateOffsetMs: Long,
+    ): Boolean {
+        if (abs(candidateOffsetMs) < 500L) return true
+        if (doc.isEmpty || sampleRate <= 0 || pcmMono.isEmpty()) return true
+        val samplesPerFrame = (sampleRate * FRAME_MS) / 1000
+        if (samplesPerFrame <= 0) return true
+        val frameCount = pcmMono.size / samplesPerFrame
+        if (frameCount < 20) return true
+
+        val audioEnv = extractVocalBandEnvelope(pcmMono, sampleRate, samplesPerFrame, frameCount)
+        val candCorr = singleShiftCorrelation(audioEnv, doc, windowStartMs + candidateOffsetMs, frameCount)
+        val zeroCorr = singleShiftCorrelation(audioEnv, doc, windowStartMs, frameCount)
+
+        // If neither curve has contrast (e.g. continuous vocals), do not reject fingerprint.
+        if (candCorr == null) return true
+        // Strongly inverted vocal activity -> likely matched a different song section or wrong master.
+        if (candCorr < -0.10) return false
+        // If 0ms already matches vocals strongly while candidate is significantly worse, reject!
+        if (zeroCorr != null && zeroCorr >= 0.40 && candCorr < zeroCorr - 0.15) return false
+        return true
+    }
+
+    private fun singleShiftCorrelation(
+        audioEnv: DoubleArray,
+        doc: LyricDoc,
+        shiftedStartMs: Long,
+        frameCount: Int,
+    ): Double? {
+        val curve = buildLyricActivityCurve(doc, shiftedStartMs, frameCount)
+        var active = 0
+        var transitions = 0
+        for (i in 0 until frameCount) {
+            if (curve[i] > 0.5) active++
+            if (i > 0 && (curve[i] > 0.5) != (curve[i - 1] > 0.5)) transitions++
+        }
+        val duty = active.toDouble() / frameCount
+        if (transitions < 1 || duty < 0.10 || duty > 0.90) return null
+
+        val aMean = audioEnv.average()
+        val lMean = curve.average()
+        var num = 0.0
+        var aEnergy = 0.0
+        var lEnergy = 0.0
+        for (i in 0 until frameCount) {
+            val av = audioEnv[i] - aMean
+            val lv = curve[i] - lMean
+            num += av * lv
+            aEnergy += av * av
+            lEnergy += lv * lv
+        }
+        if (aEnergy < 1e-9 || lEnergy < 1e-9) return null
+        return num / sqrt(aEnergy * lEnergy)
+    }
+
+    /**
+     * Selects up to [maxCount] time-separated, high-contrast calibration checkpoints across the
+     * track, explicitly skipping the noisy opening head/intro zone (`headGuardMs`) whenever the
+     * track duration permits.
+     */
+    fun findBestCalibrationWindows(
+        doc: LyricDoc,
+        fromPosMs: Long,
+        windowMs: Long = 8_000L,
+        maxCount: Int = 3,
+        minGapMs: Long = 10_000L,
+        headGuardMs: Long = DEFAULT_HEAD_GUARD_MS,
+    ): List<Long> {
+        if (doc.isEmpty || windowMs < 1_000L || maxCount <= 0) return emptyList()
+        val frameCount = (windowMs / FRAME_MS).toInt().coerceAtLeast(20)
+        val lastLineEnd = doc.lines.lastOrNull()?.endMs ?: 0L
+        val effectiveHeadGuard = if (lastLineEnd >= 25_000L) headGuardMs else 0L
+        val firstVocalStart = doc.lines.firstOrNull { !isNonVocalCreditLine(it, doc) }?.startMs ?: 0L
+        val safeStart = maxOf(
+            fromPosMs.coerceAtLeast(0L),
+            effectiveHeadGuard,
+            (firstVocalStart - 1_500L).coerceAtLeast(0L),
+        )
+        val maxEnd = minOf(safeStart + CALIBRATION_SCAN_HORIZON_MS, (lastLineEnd - windowMs).coerceAtLeast(safeStart))
+
+        val scored = ArrayList<Pair<Long, Double>>()
+        var candidate = safeStart
+        while (candidate <= maxEnd) {
+            val curve = buildLyricActivityCurve(doc, candidate, frameCount)
+            var activeFrames = 0
+            var transitions = 0
+            for (i in 0 until frameCount) {
+                if (curve[i] > 0.5) activeFrames++
+                if (i > 0 && (curve[i] > 0.5) != (curve[i - 1] > 0.5)) transitions++
+            }
+            val dutyCycle = activeFrames.toDouble() / frameCount
+            if (transitions >= MIN_TRANSITIONS && dutyCycle in MIN_DUTY_CYCLE..MAX_DUTY_CYCLE) {
+                val balanceScore = 1.0 - abs(dutyCycle - 0.5) * 2.0
+                scored += candidate to (transitions * 10.0 + balanceScore * 5.0)
+            }
+            candidate += CALIBRATION_SCAN_STEP_MS
+        }
+
+        if (scored.isEmpty()) return emptyList()
+
+        // Pick chronologically separated checkpoints while preferring higher contrast inside each bucket.
+        val picked = ArrayList<Long>(maxCount)
+        var cursor = safeStart
+        while (picked.size < maxCount && cursor <= maxEnd) {
+            val bucketEnd = cursor + minGapMs
+            val bestInBucket = scored
+                .filter { it.first in cursor until bucketEnd }
+                .maxByOrNull { it.second }
+            if (bestInBucket != null) {
+                picked += bestInBucket.first
+                cursor = bestInBucket.first + minGapMs
+            } else {
+                cursor = bucketEnd
+            }
+        }
+        return picked
     }
 
     /**

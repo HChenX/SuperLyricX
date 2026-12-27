@@ -60,13 +60,16 @@ import com.hchen.superlyricx.plugin.format.InstalledPluginRecord
 import com.hchen.superlyricx.plugin.format.PluginKind
 import com.hchen.superlyricx.plugin.format.PluginSettingSchema
 import com.hchen.superlyricx.plugin.format.PluginSettingType
+import com.hchen.superlyricx.plugin.format.ScopeConflictDetector
 import com.hchen.superlyricx.ui.data.LocalGlassBackdrop
 import com.hchen.superlyricx.ui.data.LocalPagerState
 import com.hchen.superlyricx.ui.data.LocalPluginViewModel
 import com.hchen.superlyricx.ui.data.UIConstants
 import com.hchen.superlyricx.ui.effect.BlurredBar
 import com.hchen.superlyricx.ui.effect.rememberBlurBackdrop
+import com.hchen.superlyricx.ui.viewmodel.PendingConflictEnablePrompt
 import com.hchen.superlyricx.ui.viewmodel.PendingPluginInstall
+import com.hchen.superlyricx.ui.viewmodel.PendingScopePrompt
 import com.hchen.superlyricx.ui.viewmodel.PluginViewModel
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
@@ -266,13 +269,17 @@ fun PluginsLayout(
                             val missingScopes = record.manifest.targetPackages
                                 .filter { it != "*" }
                                 .filterNot { it in uiState.activeScope }
+                            val conflicts = uiState.conflictsByPluginId[record.manifest.id].orEmpty()
                             InstalledPluginCard(
                                 record = record,
                                 runtimeState = runtimeState,
                                 scopeMissing = record.manifest.supportsAppHook && missingScopes.isNotEmpty(),
+                                hasConflict = conflicts.isNotEmpty(),
                                 onToggleEnabled = { enabled ->
                                     haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                                    viewModel.setPluginEnabled(record.manifest.id, enabled)
+                                    viewModel.onTogglePluginEnabled(record, enabled) { removed, retained ->
+                                        showScopeCleanupToasts(context, removed, retained)
+                                    }
                                 },
                                 onClick = { selectedDetailPlugin = record },
                             )
@@ -374,6 +381,35 @@ fun PluginsLayout(
         )
     }
 
+    val pendingScopePrompt = uiState.pendingScopePrompt
+    if (pendingScopePrompt != null) {
+        ScopeRequestConfirmDialog(
+            prompt = pendingScopePrompt,
+            backdrop = glassBackdrop,
+            onDismiss = { viewModel.dismissScopePrompt() },
+            onConfirm = {
+                viewModel.confirmScopePrompt { ok, info ->
+                    val msg = if (ok) {
+                        context.getString(R.string.plugins_scope_requested)
+                    } else {
+                        context.getString(R.string.plugins_scope_failed, info)
+                    }
+                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                }
+            },
+        )
+    }
+
+    val pendingConflictEnable = uiState.pendingConflictEnable
+    if (pendingConflictEnable != null) {
+        ConflictEnableConfirmDialog(
+            prompt = pendingConflictEnable,
+            backdrop = glassBackdrop,
+            onDismiss = { viewModel.dismissConflictEnablePrompt() },
+            onConfirm = { viewModel.confirmConflictEnable() },
+        )
+    }
+
     val currentDetail = selectedDetailPlugin?.let { sel ->
         uiState.installed.firstOrNull { it.manifest.id == sel.manifest.id }
     }
@@ -382,6 +418,7 @@ fun PluginsLayout(
             record = currentDetail,
             runtimeState = uiState.runtimeStates[currentDetail.manifest.id],
             activeScope = uiState.activeScope,
+            conflicts = uiState.conflictsByPluginId[currentDetail.manifest.id].orEmpty(),
             viewModel = viewModel,
             backdrop = glassBackdrop,
             onDismiss = { selectedDetailPlugin = null },
@@ -560,6 +597,7 @@ private fun InstalledPluginCard(
     record: InstalledPluginRecord,
     runtimeState: PluginRuntimeState?,
     scopeMissing: Boolean,
+    hasConflict: Boolean,
     onToggleEnabled: (Boolean) -> Unit,
     onClick: () -> Unit,
 ) {
@@ -616,6 +654,13 @@ private fun InstalledPluginCard(
                     )
                 }
                 SmallBadge(text = statusText, bg = statusBg, fg = statusFg)
+                if (hasConflict) {
+                    SmallBadge(
+                        text = stringResource(R.string.plugins_status_conflict),
+                        bg = Color(0xFFFF8F00).copy(alpha = 0.20f),
+                        fg = Color(0xFFE65100),
+                    )
+                }
                 if (manifest.targetPackages.isNotEmpty()) {
                     Text(
                         text = manifest.targetPackages.joinToString(", "),
@@ -734,7 +779,7 @@ private fun PluginRiskConfirmDialog(
     onConfirm: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
-    val (name, id, version, author, kind, targets, perms, sha) = when (pending) {
+    val (name, id, version, author, kind, targets, perms, sha, conflicts) = when (pending) {
         is PendingPluginInstall.FromStore -> MetaTuple(
             pending.item.name,
             pending.item.id,
@@ -744,6 +789,7 @@ private fun PluginRiskConfirmDialog(
             pending.item.targetPackages,
             pending.item.permissions,
             pending.item.sha256,
+            pending.conflicts,
         )
         is PendingPluginInstall.FromLocalFile -> MetaTuple(
             pending.manifest.name,
@@ -754,6 +800,7 @@ private fun PluginRiskConfirmDialog(
             pending.manifest.targetPackages,
             pending.manifest.permissions,
             pending.sha256,
+            pending.conflicts,
         )
     }
 
@@ -770,6 +817,23 @@ private fun PluginRiskConfirmDialog(
                 .padding(vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            if (conflicts.isNotEmpty()) {
+                val summary = formatConflictList(conflicts)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFFFF8F00).copy(alpha = 0.16f))
+                        .padding(8.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.plugins_conflict_install_warning, summary),
+                        fontSize = 12.sp,
+                        color = Color(0xFFD84315),
+                        lineHeight = 16.sp,
+                    )
+                }
+            }
             MetaLine("ID", "$name ($id v$version)")
             if (author.isNotBlank()) MetaLine(stringResource(R.string.plugins_author), author)
             MetaLine("Kind", kindLabel(kind))
@@ -816,6 +880,7 @@ private fun PluginDetailDialog(
     record: InstalledPluginRecord,
     runtimeState: PluginRuntimeState?,
     activeScope: Set<String>,
+    conflicts: List<ScopeConflictDetector.ScopeConflict>,
     viewModel: PluginViewModel,
     backdrop: Backdrop?,
     onDismiss: () -> Unit,
@@ -851,6 +916,23 @@ private fun PluginDetailDialog(
                 MetaLine(stringResource(R.string.plugins_permissions), manifest.permissions.joinToString(", "))
             }
             MetaLine(stringResource(R.string.plugins_sha256), record.sha256.take(24) + "…")
+
+            if (conflicts.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFFFF8F00).copy(alpha = 0.16f))
+                        .padding(8.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.plugins_conflict_install_warning, formatConflictList(conflicts)),
+                        fontSize = 12.sp,
+                        color = Color(0xFFD84315),
+                        lineHeight = 16.sp,
+                    )
+                }
+            }
 
             if (runtimeState != null && runtimeState.lastError.isNotBlank()) {
                 MetaLine(stringResource(R.string.plugins_last_error), runtimeState.lastError)
@@ -912,7 +994,9 @@ private fun PluginDetailDialog(
                 GlassDialogButton(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.Reject)
-                        viewModel.uninstallPlugin(manifest.id)
+                        viewModel.uninstallPlugin(manifest.id) { removed, retained ->
+                            showScopeCleanupToasts(context, removed, retained)
+                        }
                         onDismiss()
                     },
                     modifier = Modifier.weight(1f),
@@ -1120,6 +1204,122 @@ private fun kindLabel(kind: PluginKind): String = when (kind) {
     PluginKind.HYBRID -> stringResource(R.string.plugins_kind_hybrid)
 }
 
+@Composable
+private fun ScopeRequestConfirmDialog(
+    prompt: PendingScopePrompt,
+    backdrop: Backdrop?,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    GlassDialog(
+        show = true,
+        backdrop = backdrop,
+        title = stringResource(R.string.plugins_scope_prompt_title),
+        summary = stringResource(R.string.plugins_scope_prompt_summary, prompt.pluginName),
+        onDismissRequest = onDismiss,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            MetaLine(stringResource(R.string.plugins_targets), prompt.missingPackages.joinToString(", "))
+        }
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            GlassDialogButton(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.Reject)
+                    onDismiss()
+                },
+                modifier = Modifier.weight(1f),
+                role = GlassDialogButtonRole.Normal,
+            ) {
+                Text(text = stringResource(android.R.string.cancel), style = MiuixTheme.textStyles.button)
+            }
+            GlassDialogButton(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                    onConfirm()
+                },
+                modifier = Modifier.weight(1f),
+                role = GlassDialogButtonRole.Primary,
+            ) {
+                Text(text = stringResource(R.string.plugins_scope_prompt_confirm), style = MiuixTheme.textStyles.button)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConflictEnableConfirmDialog(
+    prompt: PendingConflictEnablePrompt,
+    backdrop: Backdrop?,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    GlassDialog(
+        show = true,
+        backdrop = backdrop,
+        title = stringResource(R.string.plugins_conflict_title),
+        summary = stringResource(R.string.plugins_conflict_summary, formatConflictList(prompt.conflicts)),
+        onDismissRequest = onDismiss,
+    ) {
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            GlassDialogButton(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.Reject)
+                    onDismiss()
+                },
+                modifier = Modifier.weight(1f),
+                role = GlassDialogButtonRole.Normal,
+            ) {
+                Text(text = stringResource(android.R.string.cancel), style = MiuixTheme.textStyles.button)
+            }
+            GlassDialogButton(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                    onConfirm()
+                },
+                modifier = Modifier.weight(1f),
+                role = GlassDialogButtonRole.Primary,
+            ) {
+                Text(text = stringResource(R.string.plugins_conflict_enable_confirm), style = MiuixTheme.textStyles.button)
+            }
+        }
+    }
+}
+
+private fun formatConflictList(conflicts: List<ScopeConflictDetector.ScopeConflict>): String =
+    conflicts.joinToString("; ") { c ->
+        "${c.otherPluginName} (${c.overlappingPackages.joinToString(", ")})"
+    }
+
+private fun showScopeCleanupToasts(
+    context: android.content.Context,
+    removed: List<String>,
+    retained: List<String>,
+) {
+    if (removed.isNotEmpty()) {
+        Toast.makeText(
+            context,
+            context.getString(R.string.plugins_scope_removed_toast, removed.joinToString(", ")),
+            Toast.LENGTH_LONG,
+        ).show()
+    }
+    if (retained.isNotEmpty()) {
+        Toast.makeText(
+            context,
+            context.getString(R.string.plugins_scope_retained_toast, retained.joinToString(", ")),
+            Toast.LENGTH_LONG,
+        ).show()
+    }
+}
+
 private data class MetaTuple(
     val name: String,
     val id: String,
@@ -1129,4 +1329,5 @@ private data class MetaTuple(
     val targets: List<String>,
     val perms: List<String>,
     val sha: String,
+    val conflicts: List<ScopeConflictDetector.ScopeConflict>,
 )

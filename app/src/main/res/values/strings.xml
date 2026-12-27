@@ -36,7 +36,7 @@
     <string name="setting_privileged_capture">Privileged Capture</string>
     <string name="setting_privileged_capture_summary">On-demand short-window memory capture when metadata fails or needs alignment</string>
     <string name="setting_hook_capture_bypass">Capture Policy Hook</string>
-    <string name="setting_hook_capture_bypass_summary">Override capture restrictions generically without per-app adaptation</string>
+    <string name="setting_hook_capture_bypass_summary">Override audio capture restrictions inside system_server with zero music-app scoping</string>
     <string name="setting_recognition_engine">Audio Recognition</string>
     <string name="recognition_mode_dual">Dual (AFP + Shazam)</string>
     <string name="recognition_mode_shazam">Shazam</string>
@@ -149,6 +149,16 @@
     <string name="plugins_status_faulted">Faulted</string>
     <string name="plugins_status_disabled">Disabled</string>
     <string name="plugins_status_scope_needed">Scope Needed</string>
+    <string name="plugins_status_conflict">Conflict</string>
+    <string name="plugins_scope_prompt_title">Request LSPosed Scope</string>
+    <string name="plugins_scope_prompt_summary">Plugin %1$s needs to hook the following apps to work. Request LSPosed to enable these scopes now?</string>
+    <string name="plugins_scope_prompt_confirm">Request Scope</string>
+    <string name="plugins_conflict_title">Scope Conflict Warning</string>
+    <string name="plugins_conflict_summary">Overlapping scopes detected with enabled plugin(s): %1$s. Running overlapping plugins together may conflict (arbitrated by priority). Continue?</string>
+    <string name="plugins_conflict_enable_confirm">Enable Anyway</string>
+    <string name="plugins_conflict_install_warning">Scope overlap with existing plugin(s): %1$s</string>
+    <string name="plugins_scope_removed_toast">Removed unused LSPosed scope(s): %1$s</string>
+    <string name="plugins_scope_retained_toast">Kept shared scope(s) still used by other enabled plugins: %1$s</string>
     <string name="plugins_risk_banner_title">Third-Party Plugin Risk Notice</string>
     <string name="plugins_risk_banner_body">Plugins execute third-party code (and App Hook plugins run inside targeted music apps). SuperLyricX does not audit or guarantee third-party plugins. Inspect source repositories and assess risks yourself before installing.</string>
     <string name="plugins_risk_dialog_title">Confirm Plugin Installation</string>

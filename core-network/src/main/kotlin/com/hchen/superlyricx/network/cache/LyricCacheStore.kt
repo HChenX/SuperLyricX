@@ -91,6 +91,22 @@ class LyricCacheStore @JvmOverloads constructor(
     fun getText(namespace: String, key: String): String? =
         getBytes(namespace, key)?.toString(StandardCharsets.UTF_8)
 
+    fun getVerifiedOffset(trackKey: String): Long? {
+        val hashed = sha256Key(trackKey)
+        return getText(NAMESPACE_VERIFIED_OFFSET, hashed)?.trim()?.toLongOrNull()
+    }
+
+    fun putVerifiedOffset(trackKey: String, offsetMs: Long) {
+        val hashed = sha256Key(trackKey)
+        putAsync(NAMESPACE_VERIFIED_OFFSET, hashed, offsetMs.toString())
+    }
+
+    private fun sha256Key(raw: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(raw.toByteArray(StandardCharsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+
     fun getBytes(namespace: String, key: String, nowMs: Long = System.currentTimeMillis()): ByteArray? {
         val target = resolveFile(namespace, key) ?: return null
         if (!target.isFile) return null
@@ -262,6 +278,7 @@ class LyricCacheStore @JvmOverloads constructor(
         const val NS_QQ = "QQ"
         const val NS_LRCLIB = "LrcLib"
         const val NS_RECOGNITION = "Recognition"
+        const val NAMESPACE_VERIFIED_OFFSET = "VerifiedOffset"
 
         private val SAFE_SEGMENT = Regex("^[A-Za-z0-9._-]+$")
         private val SAFE_KEY = Regex("^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$")

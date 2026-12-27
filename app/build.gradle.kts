@@ -143,6 +143,7 @@ dependencies {
 
     compileOnly(libs.api)
     implementation(libs.service)
+    implementation(libs.hooktool.kt)
     implementation(libs.hooktool.xposed)
     implementation(libs.hooktool.utils)
     implementation(libs.superlyricapi)
