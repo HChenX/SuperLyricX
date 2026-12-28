@@ -13,10 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -28,8 +25,6 @@ import top.yukonga.miuix.kmp.blur.BlendColorEntry
 import top.yukonga.miuix.kmp.blur.BlurBlendMode
 import top.yukonga.miuix.kmp.blur.BlurDefaults
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
-import top.yukonga.miuix.kmp.blur.ProgressiveBlur
-import top.yukonga.miuix.kmp.blur.progressiveTextureBlur
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.blur.textureBlur
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
@@ -119,53 +114,6 @@ private fun shouldShowSplitPane(): Boolean {
 fun rememberBlurBackdrop(): LayerBackdrop? {
     if (!isRuntimeShaderSupported()) return null
     return rememberLayerBackdrop(backgroundColor = MiuixTheme.colorScheme.surface)
-}
-
-/**
- * Progressive (gradient) blurred top bar wrapper matching Miuix 0.9.5's GlassTopAppBar
- * progressive band: strongest blur & surface tint at the top edge, fading smoothly to clear.
- */
-@Composable
-fun BlurredBar(
-    modifier: Modifier = Modifier,
-    backdrop: LayerBackdrop?,
-    blurEnabled: Boolean,
-    content: @Composable () -> Unit,
-) {
-    val blurActive = blurEnabled && backdrop != null
-    val surfaceColor = MiuixTheme.colorScheme.surface
-    val progressiveGradient = remember {
-        ProgressiveBlur.Top.copy(curve = 0.6f)
-    }
-    val scrimBrush = remember(surfaceColor) {
-        Brush.verticalGradient(
-            0f to surfaceColor.copy(alpha = 0.72f),
-            0.35f to surfaceColor.copy(alpha = 0.56f),
-            0.65f to surfaceColor.copy(alpha = 0.30f),
-            0.88f to surfaceColor.copy(alpha = 0.08f),
-            1f to Color.Transparent,
-        )
-    }
-
-    Box(modifier = modifier) {
-        if (blurActive) {
-            Box(
-                modifier = Modifier
-                    .matchParentSize()
-                    .progressiveTextureBlur(
-                        backdrop = backdrop,
-                        shape = RectangleShape,
-                        blurRadius = 32f,
-                        gradient = progressiveGradient,
-                        enabled = true,
-                    )
-                    .drawBehind {
-                        drawRect(brush = scrimBrush)
-                    },
-            )
-        }
-        content()
-    }
 }
 
 private const val MILLIS_PER_PERIOD_UNIT = 500f

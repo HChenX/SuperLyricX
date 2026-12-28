@@ -5,23 +5,35 @@ import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
@@ -31,10 +43,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,32 +79,39 @@ import com.hchen.superlyricx.ui.data.LocalGlassBackdrop
 import com.hchen.superlyricx.ui.data.LocalPagerState
 import com.hchen.superlyricx.ui.data.LocalPluginViewModel
 import com.hchen.superlyricx.ui.data.UIConstants
-import com.hchen.superlyricx.ui.effect.BlurredBar
 import com.hchen.superlyricx.ui.effect.rememberBlurBackdrop
 import com.hchen.superlyricx.ui.viewmodel.PendingConflictEnablePrompt
 import com.hchen.superlyricx.ui.viewmodel.PendingPluginInstall
 import com.hchen.superlyricx.ui.viewmodel.PendingScopePrompt
+import com.hchen.superlyricx.ui.viewmodel.PluginUiState
 import com.hchen.superlyricx.ui.viewmodel.PluginViewModel
+import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
+import top.yukonga.miuix.kmp.basic.PullToRefresh
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.basic.SmallTopAppBar
+import top.yukonga.miuix.kmp.basic.TabRowWithContour
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassDialogButton
 import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
+import top.yukonga.miuix.kmp.glass.GlassIconButton
+import top.yukonga.miuix.kmp.glass.GlassSearchOverlay
+import top.yukonga.miuix.kmp.glass.GlassSearchOverlayDefaults
+import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
 import top.yukonga.miuix.kmp.glass.GlassTextField
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
+import top.yukonga.miuix.kmp.glass.glassSearchBarTransition
+import top.yukonga.miuix.kmp.glass.rememberGlassSearchBarAlpha
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.AddCircle
 import top.yukonga.miuix.kmp.icon.symbol.More
-import top.yukonga.miuix.kmp.icon.symbol.Refresh
+import top.yukonga.miuix.kmp.icon.symbol.Search
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -107,18 +128,44 @@ fun PluginsLayout(
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
     val viewModel = LocalPluginViewModel.current
-    val pagerState = LocalPagerState.current
+    val mainPagerState = LocalPagerState.current
     val uiState by viewModel.state.collectAsState()
 
     val backdrop = rememberBlurBackdrop()
+    val pageBgBackdrop = rememberBlurBackdrop()
     val glassBackdrop = LocalGlassBackdrop.current ?: backdrop
     val blurActive = backdrop != null
     val scrollBehavior = MiuixScrollBehavior()
 
-    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Installed, 1 = Store
+    val subPagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
+    val installedListState = rememberLazyListState()
+    val storeListState = rememberLazyListState()
+    val searchListState = rememberLazyListState()
+
+    val isCurrentTabScrolled by remember(subPagerState, installedListState, storeListState) {
+        derivedStateOf {
+            if (subPagerState.currentPage == 0) installedListState.canScrollBackward
+            else storeListState.canScrollBackward
+        }
+    }
+
+    var searchExpanded by remember { mutableStateOf(false) }
+    val searchBarAlpha by rememberGlassSearchBarAlpha(searchExpanded)
     var selectedDetailPlugin by remember { mutableStateOf<InstalledPluginRecord?>(null) }
     var showRegistryDialog by remember { mutableStateOf(false) }
+
+    val searchIcon = remember { MiuixIcons.Symbol.Search.toImageVector() }
+    val addIcon = remember { MiuixIcons.Symbol.AddCircle.toImageVector() }
+    val moreIcon = remember { MiuixIcons.Symbol.More.toImageVector() }
+
+    val refreshTexts = listOf(
+        stringResource(R.string.plugins_refresh_pull),
+        stringResource(R.string.plugins_refresh_release),
+        stringResource(R.string.plugins_refresh_loading),
+        stringResource(R.string.plugins_refresh_complete),
+    )
 
     val importLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -134,8 +181,8 @@ fun PluginsLayout(
         }
     }
 
-    LaunchedEffect(pagerState.currentPage) {
-        if (pagerState.currentPage == UIConstants.PLUGINS_PAGE_INDEX) {
+    LaunchedEffect(mainPagerState.currentPage) {
+        if (mainPagerState.currentPage == UIConstants.PLUGINS_PAGE_INDEX) {
             viewModel.refreshInstalledAndRuntime()
             if (uiState.storeItems.isEmpty() && uiState.storeError == null) {
                 viewModel.refreshStore()
@@ -143,219 +190,266 @@ fun PluginsLayout(
         }
     }
 
-    val topActions: @Composable () -> Unit = {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(end = 8.dp),
-        ) {
-            IconButton(
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                    importLauncher.launch(arrayOf("*/*"))
-                },
-            ) {
-                Icon(
-                    imageVector = MiuixIcons.Symbol.AddCircle.toImageVector(),
-                    contentDescription = stringResource(R.string.plugins_import_local),
-                    tint = colorScheme.onSurface,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
-            IconButton(
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                    viewModel.refreshInstalledAndRuntime()
-                    viewModel.refreshStore()
-                },
-            ) {
-                Icon(
-                    imageVector = MiuixIcons.Symbol.Refresh.toImageVector(),
-                    contentDescription = stringResource(R.string.plugins_refresh_store),
-                    tint = colorScheme.onSurface,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
-            IconButton(
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                    showRegistryDialog = true
-                },
-            ) {
-                Icon(
-                    imageVector = MiuixIcons.Symbol.More.toImageVector(),
-                    contentDescription = stringResource(R.string.plugins_registry_settings),
-                    tint = colorScheme.onSurface,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
-        }
-    }
+    val topTabs = listOf(
+        "${stringResource(R.string.plugins_tab_installed)} (${uiState.installed.size})",
+        "${stringResource(R.string.plugins_tab_store)} (${uiState.storeItems.size})",
+    )
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        topBar = {
-            BlurredBar(backdrop = backdrop, blurEnabled = blurActive) {
-                if (isWideScreen) {
-                    SmallTopAppBar(
-                        title = stringResource(R.string.plugins),
-                        defaultWindowInsetsPadding = false,
-                        color = if (blurActive) Color.Transparent else colorScheme.surface,
-                        actions = { topActions() },
-                    )
-                } else {
-                    TopAppBar(
-                        title = stringResource(R.string.plugins),
-                        defaultWindowInsetsPadding = false,
-                        color = if (blurActive) Color.Transparent else colorScheme.surface,
-                        scrollBehavior = scrollBehavior,
-                        actions = { topActions() },
-                    )
-                }
-            }
-        },
-        popupHost = {},
-    ) { topPadding ->
-        val contentPadding = PaddingValues(
-            top = topPadding.calculateTopPadding() + 8.dp,
-            bottom = paddingValues.calculateBottomPadding() + 16.dp,
-        )
-        Box(modifier = if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier) {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .overScrollVertical()
-                    .scrollEndHaptic()
-                    .nestedScroll(scrollBehavior.nestedScrollConnection),
-                contentPadding = contentPadding,
-            ) {
-                item(key = "segmented_tabs") {
-                    SegmentedPluginTabs(
-                        selectedTab = selectedTab,
-                        installedCount = uiState.installed.size,
-                        storeCount = uiState.storeItems.size,
-                        onSelect = { selectedTab = it },
-                    )
-                }
-
-                if (uiState.isInstalling) {
-                    item(key = "installing_banner") {
-                        Card(
+    Box(modifier = modifier.fillMaxSize()) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            topBar = {
+                GlassTopAppBar(
+                    title = stringResource(R.string.plugins),
+                    isContentScrolled = isCurrentTabScrolled,
+                    expandable = !isWideScreen,
+                    progressiveBlur = blurActive,
+                    backdrop = backdrop,
+                    scrollBehavior = scrollBehavior,
+                    defaultWindowInsetsPadding = false,
+                    backgroundAlpha = { searchBarAlpha },
+                    contentModifier = Modifier.glassSearchBarTransition(
+                        expanded = searchExpanded,
+                        blurEnabled = blurActive,
+                        barAlpha = { searchBarAlpha },
+                    ),
+                    actions = {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            GlassIconButton(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                    searchExpanded = true
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = searchIcon,
+                                    contentDescription = stringResource(R.string.plugins_search),
+                                    tint = colorScheme.onSurface,
+                                )
+                            }
+                            GlassIconButton(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                    importLauncher.launch(arrayOf("*/*"))
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = addIcon,
+                                    contentDescription = stringResource(R.string.plugins_import_local),
+                                    tint = colorScheme.onSurface,
+                                )
+                            }
+                            GlassIconButton(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                    showRegistryDialog = true
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = moreIcon,
+                                    contentDescription = stringResource(R.string.plugins_registry_settings),
+                                    tint = colorScheme.onSurface,
+                                )
+                            }
+                        }
+                    },
+                    bottomContent = {
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 12.dp, vertical = 6.dp),
                         ) {
-                            Text(
-                                text = stringResource(R.string.plugins_installing),
-                                fontSize = 13.sp,
-                                color = colorScheme.primary,
-                                modifier = Modifier.padding(14.dp),
+                            MiuixSegmentedTabs(
+                                tabs = topTabs,
+                                selectedIndex = subPagerState.currentPage,
+                                backdrop = backdrop,
+                                onSelect = { target ->
+                                    haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                    scope.launch { subPagerState.animateScrollToPage(target) }
+                                },
                             )
                         }
+                    },
+                )
+            },
+            popupHost = {},
+        ) { topPadding ->
+            val listTopPadding = topPadding.calculateTopPadding() + 4.dp
+            val listBottomPadding = paddingValues.calculateBottomPadding() + 16.dp
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier),
+            ) {
+                if (pageBgBackdrop != null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .layerBackdrop(pageBgBackdrop)
+                            .background(colorScheme.surface),
+                    )
+                }
+                HorizontalPager(
+                    state = subPagerState,
+                    modifier = Modifier.fillMaxSize(),
+                    beyondViewportPageCount = 1,
+                ) { page ->
+                    if (page == 0) {
+                        InstalledPluginsPage(
+                            uiState = uiState,
+                            listState = installedListState,
+                            topPadding = listTopPadding,
+                            bottomPadding = listBottomPadding,
+                            scrollBehavior = scrollBehavior,
+                            refreshTexts = refreshTexts,
+                            onRefresh = { viewModel.refreshInstalledAndRuntime(showRefreshIndicator = true) },
+                            onToggleEnabled = { record, enabled ->
+                                haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                                viewModel.onTogglePluginEnabled(record, enabled) { removed, retained ->
+                                    showScopeCleanupToasts(context, removed, retained)
+                                }
+                            },
+                            onSelectDetail = { selectedDetailPlugin = it },
+                        )
+                    } else {
+                        StorePluginsPage(
+                            uiState = uiState,
+                            listState = storeListState,
+                            topPadding = listTopPadding,
+                            bottomPadding = listBottomPadding,
+                            backdrop = pageBgBackdrop,
+                            scrollBehavior = scrollBehavior,
+                            refreshTexts = refreshTexts,
+                            onRefresh = { viewModel.refreshStore() },
+                            onSelectKind = { kind ->
+                                haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                viewModel.selectKindFilter(kind)
+                            },
+                            onInstallClick = { item ->
+                                haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                                viewModel.prepareStoreInstall(item)
+                            },
+                            onOpenRepo = { repoUrl ->
+                                if (repoUrl.startsWith("http")) {
+                                    try {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, repoUrl.toUri()))
+                                    } catch (_: Throwable) {
+                                        Toast.makeText(context, R.string.no_activity, Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            },
+                        )
                     }
                 }
+            }
+        }
 
-                if (selectedTab == 0) {
-                    if (uiState.installed.isEmpty()) {
-                        item(key = "empty_installed") {
-                            EmptyStateCard(
-                                title = stringResource(R.string.plugins_empty_installed),
-                                summary = stringResource(R.string.plugins_empty_installed_summary),
-                            )
-                        }
-                    } else {
-                        items(uiState.installed, key = { it.manifest.id }) { record ->
-                            val runtimeState = uiState.runtimeStates[record.manifest.id]
-                            val missingScopes = record.manifest.targetPackages
-                                .filter { it != "*" }
-                                .filterNot { it in uiState.activeScope }
-                            val conflicts = uiState.conflictsByPluginId[record.manifest.id].orEmpty()
-                            InstalledPluginCard(
-                                record = record,
-                                runtimeState = runtimeState,
-                                scopeMissing = record.manifest.supportsAppHook && missingScopes.isNotEmpty(),
-                                hasConflict = conflicts.isNotEmpty(),
-                                onToggleEnabled = { enabled ->
-                                    haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                                    viewModel.onTogglePluginEnabled(record, enabled) { removed, retained ->
-                                        showScopeCleanupToasts(context, removed, retained)
+        // TopBar-triggered Miuix Glass Search Overlay spanning BOTH Installed and Store plugins
+        GlassSearchOverlay(
+            expanded = searchExpanded,
+            onDismissRequest = { searchExpanded = false },
+            label = stringResource(R.string.plugins_search_hint),
+            scrollOffset = {
+                if (searchListState.firstVisibleItemIndex > 0) 200f
+                else searchListState.firstVisibleItemScrollOffset.toFloat()
+            },
+            blurEnabled = blurActive,
+        ) { query ->
+            val trimmed = query.trim()
+            val matchedInstalled = uiState.installed.filter { rec ->
+                trimmed.isEmpty() ||
+                    rec.manifest.name.contains(trimmed, ignoreCase = true) ||
+                    rec.manifest.id.contains(trimmed, ignoreCase = true) ||
+                    rec.manifest.description.contains(trimmed, ignoreCase = true) ||
+                    rec.manifest.targetPackages.any { it.contains(trimmed, ignoreCase = true) }
+            }
+            val matchedStore = uiState.storeItems.filter { item ->
+                trimmed.isEmpty() ||
+                    item.name.contains(trimmed, ignoreCase = true) ||
+                    item.id.contains(trimmed, ignoreCase = true) ||
+                    item.description.contains(trimmed, ignoreCase = true) ||
+                    item.targetPackages.any { it.contains(trimmed, ignoreCase = true) }
+            }
+            val installedMap = uiState.installed.associateBy { it.manifest.id }
+            val searchTopInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() +
+                GlassSearchOverlayDefaults.BarHeight +
+                GlassSearchOverlayDefaults.VerticalPadding * 2 +
+                8.dp
+
+            LazyColumn(
+                state = searchListState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .overScrollVertical()
+                    .scrollEndHaptic(),
+                contentPadding = PaddingValues(
+                    top = searchTopInset,
+                    bottom = paddingValues.calculateBottomPadding() + 24.dp,
+                ),
+            ) {
+                if (matchedInstalled.isEmpty() && matchedStore.isEmpty()) {
+                    item(key = "search_empty") {
+                        EmptyStateCard(
+                            title = stringResource(R.string.plugins_search_empty),
+                            summary = stringResource(R.string.plugins_empty_store_summary),
+                        )
+                    }
+                }
+                if (matchedInstalled.isNotEmpty()) {
+                    item(key = "search_hdr_installed") {
+                        SmallTitle(text = stringResource(R.string.plugins_tab_installed))
+                    }
+                    items(matchedInstalled, key = { "s_inst_${it.manifest.id}" }) { record ->
+                        val runtimeState = uiState.runtimeStates[record.manifest.id]
+                        val missingScopes = record.manifest.targetPackages
+                            .filter { it != "*" }
+                            .filterNot { it in uiState.activeScope }
+                        val conflicts = uiState.conflictsByPluginId[record.manifest.id].orEmpty()
+                        InstalledPluginCard(
+                            record = record,
+                            runtimeState = runtimeState,
+                            scopeMissing = record.manifest.supportsAppHook && missingScopes.isNotEmpty(),
+                            hasConflict = conflicts.isNotEmpty(),
+                            onToggleEnabled = { enabled ->
+                                haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                                viewModel.onTogglePluginEnabled(record, enabled) { removed, retained ->
+                                    showScopeCleanupToasts(context, removed, retained)
+                                }
+                            },
+                            onClick = {
+                                searchExpanded = false
+                                selectedDetailPlugin = record
+                            },
+                        )
+                    }
+                }
+                if (matchedStore.isNotEmpty()) {
+                    item(key = "search_hdr_store") {
+                        SmallTitle(text = stringResource(R.string.plugins_tab_store))
+                    }
+                    items(matchedStore, key = { "s_store_${it.id}" }) { item ->
+                        StorePluginCard(
+                            item = item,
+                            installedVersionCode = installedMap[item.id]?.manifest?.versionCode,
+                            onInstallClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                                searchExpanded = false
+                                viewModel.prepareStoreInstall(item)
+                            },
+                            onOpenRepo = {
+                                if (item.repoUrl.startsWith("http")) {
+                                    try {
+                                        context.startActivity(Intent(Intent.ACTION_VIEW, item.repoUrl.toUri()))
+                                    } catch (_: Throwable) {
+                                        Toast.makeText(context, R.string.no_activity, Toast.LENGTH_SHORT).show()
                                     }
-                                },
-                                onClick = { selectedDetailPlugin = record },
-                            )
-                        }
-                    }
-                } else {
-                    item(key = "risk_banner") {
-                        RiskDisclaimerCard(
-                            extraDisclaimer = uiState.storeDisclaimer,
+                                }
+                            },
                         )
-                    }
-
-                    item(key = "store_filters") {
-                        StoreSearchAndFilters(
-                            query = uiState.searchQuery,
-                            selectedKind = uiState.selectedKindFilter,
-                            onQueryChange = viewModel::updateSearchQuery,
-                            onSelectKind = viewModel::selectKindFilter,
-                        )
-                    }
-
-                    if (uiState.isLoadingStore) {
-                        item(key = "store_loading") {
-                            EmptyStateCard(
-                                title = stringResource(R.string.plugins_loading_store),
-                                summary = uiState.storeRegistryUrl,
-                            )
-                        }
-                    } else if (uiState.storeError != null && uiState.storeItems.isEmpty()) {
-                        item(key = "store_error") {
-                            EmptyStateCard(
-                                title = stringResource(R.string.warn),
-                                summary = stringResource(R.string.plugins_store_error, uiState.storeError.orEmpty()),
-                            )
-                        }
-                    } else {
-                        val filtered = uiState.storeItems.filter { item ->
-                            val kindOk = uiState.selectedKindFilter == null || item.kind == uiState.selectedKindFilter
-                            val q = uiState.searchQuery.trim()
-                            val queryOk = q.isEmpty() ||
-                                item.name.contains(q, ignoreCase = true) ||
-                                item.id.contains(q, ignoreCase = true) ||
-                                item.description.contains(q, ignoreCase = true) ||
-                                item.targetPackages.any { it.contains(q, ignoreCase = true) }
-                            kindOk && queryOk
-                        }
-                        if (filtered.isEmpty()) {
-                            item(key = "store_empty") {
-                                EmptyStateCard(
-                                    title = stringResource(R.string.plugins_empty_store),
-                                    summary = uiState.storeRegistryUrl,
-                                )
-                            }
-                        } else {
-                            val installedMap = uiState.installed.associateBy { it.manifest.id }
-                            items(filtered, key = { it.id }) { item ->
-                                val existing = installedMap[item.id]
-                                StorePluginCard(
-                                    item = item,
-                                    installedVersionCode = existing?.manifest?.versionCode,
-                                    onInstallClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                                        viewModel.prepareStoreInstall(item)
-                                    },
-                                    onOpenRepo = {
-                                        if (item.repoUrl.startsWith("http")) {
-                                            try {
-                                                context.startActivity(Intent(Intent.ACTION_VIEW, item.repoUrl.toUri()))
-                                            } catch (_: Throwable) {
-                                                Toast.makeText(context, R.string.no_activity, Toast.LENGTH_SHORT).show()
-                                            }
-                                        }
-                                    },
-                                )
-                            }
-                        }
                     }
                 }
             }
@@ -435,64 +529,230 @@ fun PluginsLayout(
 }
 
 @Composable
-private fun SegmentedPluginTabs(
-    selectedTab: Int,
-    installedCount: Int,
-    storeCount: Int,
-    onSelect: (Int) -> Unit,
+private fun InstalledPluginsPage(
+    uiState: PluginUiState,
+    listState: LazyListState,
+    topPadding: androidx.compose.ui.unit.Dp,
+    bottomPadding: androidx.compose.ui.unit.Dp,
+    scrollBehavior: top.yukonga.miuix.kmp.basic.ScrollBehavior,
+    refreshTexts: List<String>,
+    onRefresh: () -> Unit,
+    onToggleEnabled: (InstalledPluginRecord, Boolean) -> Unit,
+    onSelectDetail: (InstalledPluginRecord) -> Unit,
 ) {
-    Row(
+    PullToRefresh(
+        isRefreshing = uiState.isRefreshingInstalled,
+        onRefresh = onRefresh,
+        contentPadding = PaddingValues(top = topPadding),
+        topAppBarScrollBehavior = scrollBehavior,
+        refreshTexts = refreshTexts,
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .overScrollVertical()
+                .scrollEndHaptic()
+                .nestedScroll(scrollBehavior.nestedScrollConnection),
+            contentPadding = PaddingValues(top = topPadding, bottom = bottomPadding),
+            overscrollEffect = null,
+        ) {
+            if (uiState.isInstalling) {
+                item(key = "installing_banner") {
+                    InstallingBannerCard()
+                }
+            }
+            if (uiState.installed.isEmpty()) {
+                item(key = "empty_installed") {
+                    EmptyStateCard(
+                        title = stringResource(R.string.plugins_empty_installed),
+                        summary = stringResource(R.string.plugins_empty_installed_summary),
+                    )
+                }
+            } else {
+                items(uiState.installed, key = { it.manifest.id }) { record ->
+                    val runtimeState = uiState.runtimeStates[record.manifest.id]
+                    val missingScopes = record.manifest.targetPackages
+                        .filter { it != "*" }
+                        .filterNot { it in uiState.activeScope }
+                    val conflicts = uiState.conflictsByPluginId[record.manifest.id].orEmpty()
+                    InstalledPluginCard(
+                        record = record,
+                        runtimeState = runtimeState,
+                        scopeMissing = record.manifest.supportsAppHook && missingScopes.isNotEmpty(),
+                        hasConflict = conflicts.isNotEmpty(),
+                        onToggleEnabled = { enabled -> onToggleEnabled(record, enabled) },
+                        onClick = { onSelectDetail(record) },
+                        modifier = Modifier.animateItem(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StorePluginsPage(
+    uiState: PluginUiState,
+    listState: LazyListState,
+    topPadding: androidx.compose.ui.unit.Dp,
+    bottomPadding: androidx.compose.ui.unit.Dp,
+    backdrop: Backdrop?,
+    scrollBehavior: top.yukonga.miuix.kmp.basic.ScrollBehavior,
+    refreshTexts: List<String>,
+    onRefresh: () -> Unit,
+    onSelectKind: (PluginKind?) -> Unit,
+    onInstallClick: (StorePluginItem) -> Unit,
+    onOpenRepo: (String) -> Unit,
+) {
+    val kindOptions = remember { listOf(null, PluginKind.APP_HOOK, PluginKind.RESOLVER, PluginKind.HYBRID) }
+    val kindLabels = listOf(
+        stringResource(R.string.plugins_filter_all),
+        stringResource(R.string.plugins_kind_app_hook),
+        stringResource(R.string.plugins_kind_resolver),
+        stringResource(R.string.plugins_kind_hybrid),
+    )
+    val selectedKindIdx = kindOptions.indexOf(uiState.selectedKindFilter).coerceAtLeast(0)
+    val installedMap = remember(uiState.installed) { uiState.installed.associateBy { it.manifest.id } }
+
+    PullToRefresh(
+        isRefreshing = uiState.isLoadingStore,
+        onRefresh = onRefresh,
+        contentPadding = PaddingValues(top = topPadding),
+        topAppBarScrollBehavior = scrollBehavior,
+        refreshTexts = refreshTexts,
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .overScrollVertical()
+                .scrollEndHaptic()
+                .nestedScroll(scrollBehavior.nestedScrollConnection),
+            contentPadding = PaddingValues(top = topPadding, bottom = bottomPadding),
+            overscrollEffect = null,
+        ) {
+            if (uiState.isInstalling) {
+                item(key = "store_installing_banner") {
+                    InstallingBannerCard()
+                }
+            }
+
+            item(key = "risk_banner") {
+                RiskDisclaimerCard()
+            }
+
+            item(key = "store_kind_tabs") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    MiuixSegmentedTabs(
+                        tabs = kindLabels,
+                        selectedIndex = selectedKindIdx,
+                        backdrop = backdrop,
+                        onSelect = { idx -> onSelectKind(kindOptions.getOrNull(idx)) },
+                    )
+                }
+            }
+
+            item(key = "store_animated_body") {
+                AnimatedContent(
+                    targetState = Triple(uiState.selectedKindFilter, uiState.storeItems, uiState.storeError),
+                    transitionSpec = {
+                        (fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 18 })
+                            .togetherWith(fadeOut(tween(150)) + slideOutVertically(tween(150)) { -it / 24 })
+                    },
+                    label = "storeKindListTransition",
+                ) { (kindFilter, itemsList, storeError) ->
+                    val filtered = itemsList.filter { item ->
+                        kindFilter == null || item.kind == kindFilter
+                    }
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        when {
+                            uiState.isLoadingStore && itemsList.isEmpty() -> {
+                                EmptyStateCard(
+                                    title = stringResource(R.string.plugins_loading_store),
+                                    summary = stringResource(R.string.plugins_empty_store_summary),
+                                )
+                            }
+                            storeError != null && itemsList.isEmpty() -> {
+                                EmptyStateCard(
+                                    title = stringResource(R.string.warn),
+                                    summary = stringResource(R.string.plugins_store_error, storeError),
+                                )
+                            }
+                            filtered.isEmpty() -> {
+                                EmptyStateCard(
+                                    title = stringResource(R.string.plugins_empty_store),
+                                    summary = stringResource(R.string.plugins_empty_store_summary),
+                                )
+                            }
+                            else -> {
+                                for (item in filtered) {
+                                    StorePluginCard(
+                                        item = item,
+                                        installedVersionCode = installedMap[item.id]?.manifest?.versionCode,
+                                        onInstallClick = { onInstallClick(item) },
+                                        onOpenRepo = { onOpenRepo(item.repoUrl) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MiuixSegmentedTabs(
+    tabs: List<String>,
+    selectedIndex: Int,
+    backdrop: Backdrop?,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (backdrop != null) {
+        GlassSegmentedTabRow(
+            tabs = tabs,
+            selectedIndex = selectedIndex,
+            onSelect = onSelect,
+            backdrop = backdrop,
+            modifier = modifier.fillMaxWidth(),
+        )
+    } else {
+        TabRowWithContour(
+            tabs = tabs,
+            selectedTabIndex = selectedIndex,
+            onTabSelected = onSelect,
+            modifier = modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+private fun InstallingBannerCard() {
+    Card(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(colorScheme.surfaceContainerHigh)
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        SegmentChip(
-            label = "${stringResource(R.string.plugins_tab_installed)} ($installedCount)",
-            selected = selectedTab == 0,
-            modifier = Modifier.weight(1f),
-            onClick = { onSelect(0) },
-        )
-        SegmentChip(
-            label = "${stringResource(R.string.plugins_tab_store)} ($storeCount)",
-            selected = selectedTab == 1,
-            modifier = Modifier.weight(1f),
-            onClick = { onSelect(1) },
-        )
-    }
-}
-
-@Composable
-private fun SegmentChip(
-    label: String,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (selected) colorScheme.primary else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(vertical = 8.dp, horizontal = 10.dp),
-        contentAlignment = Alignment.Center,
+            .padding(horizontal = 12.dp, vertical = 6.dp),
     ) {
         Text(
-            text = label,
+            text = stringResource(R.string.plugins_installing),
             fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (selected) colorScheme.onPrimary else colorScheme.onSurfaceVariantSummary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            color = colorScheme.primary,
+            modifier = Modifier.padding(14.dp),
         )
     }
 }
 
 @Composable
-private fun RiskDisclaimerCard(extraDisclaimer: String) {
+private fun RiskDisclaimerCard() {
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -512,83 +772,12 @@ private fun RiskDisclaimerCard(extraDisclaimer: String) {
                 color = Color(0xFFD84315),
             )
             Text(
-                text = extraDisclaimer.ifBlank { stringResource(R.string.plugins_risk_banner_body) },
+                text = stringResource(R.string.plugins_risk_banner_body),
                 fontSize = 12.sp,
                 color = colorScheme.onSurfaceVariantSummary,
                 lineHeight = 17.sp,
             )
         }
-    }
-}
-
-@Composable
-private fun StoreSearchAndFilters(
-    query: String,
-    selectedKind: PluginKind?,
-    onQueryChange: (String) -> Unit,
-    onSelectKind: (PluginKind?) -> Unit,
-) {
-    val searchState = rememberTextFieldState(initialText = query)
-    LaunchedEffect(searchState.text) {
-        onQueryChange(searchState.text.toString())
-    }
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        GlassTextField(
-            state = searchState,
-            label = stringResource(R.string.plugins_search_hint),
-            lineLimits = TextFieldLineLimits.SingleLine,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            FilterPill(
-                label = stringResource(R.string.plugins_filter_all),
-                selected = selectedKind == null,
-                onClick = { onSelectKind(null) },
-            )
-            FilterPill(
-                label = stringResource(R.string.plugins_kind_app_hook),
-                selected = selectedKind == PluginKind.APP_HOOK,
-                onClick = { onSelectKind(PluginKind.APP_HOOK) },
-            )
-            FilterPill(
-                label = stringResource(R.string.plugins_kind_resolver),
-                selected = selectedKind == PluginKind.RESOLVER,
-                onClick = { onSelectKind(PluginKind.RESOLVER) },
-            )
-            FilterPill(
-                label = stringResource(R.string.plugins_kind_hybrid),
-                selected = selectedKind == PluginKind.HYBRID,
-                onClick = { onSelectKind(PluginKind.HYBRID) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun FilterPill(label: String, selected: Boolean, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(16.dp))
-            .background(if (selected) colorScheme.primaryContainer else colorScheme.surfaceContainerHigh)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-    ) {
-        Text(
-            text = label,
-            fontSize = 12.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariantSummary,
-        )
     }
 }
 
@@ -600,10 +789,11 @@ private fun InstalledPluginCard(
     hasConflict: Boolean,
     onToggleEnabled: (Boolean) -> Unit,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val manifest = record.manifest
     Card(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 5.dp),
         onClick = onClick,
@@ -682,9 +872,10 @@ private fun StorePluginCard(
     installedVersionCode: Int?,
     onInstallClick: () -> Unit,
     onOpenRepo: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Card(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 5.dp),
         onClick = onOpenRepo,
@@ -1144,67 +1335,6 @@ private fun RegistryUrlDialog(
 }
 
 @Composable
-private fun EmptyStateCard(title: String, summary: String) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text(text = title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colorScheme.onSurface)
-            Text(text = summary, fontSize = 13.sp, color = colorScheme.onSurfaceVariantSummary)
-        }
-    }
-}
-
-@Composable
-private fun SmallBadge(text: String, bg: Color, fg: Color) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(bg)
-            .padding(horizontal = 7.dp, vertical = 2.dp),
-    ) {
-        Text(text = text, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = fg)
-    }
-}
-
-@Composable
-private fun MetaLine(label: String, value: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(
-            text = label,
-            fontSize = 12.sp,
-            color = colorScheme.onSurfaceVariantSummary,
-        )
-        Spacer(Modifier.width(10.dp))
-        Text(
-            text = value,
-            fontSize = 12.sp,
-            fontFamily = FontFamily.Monospace,
-            color = colorScheme.onSurface,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-@Composable
-private fun kindLabel(kind: PluginKind): String = when (kind) {
-    PluginKind.APP_HOOK -> stringResource(R.string.plugins_kind_app_hook)
-    PluginKind.RESOLVER -> stringResource(R.string.plugins_kind_resolver)
-    PluginKind.HYBRID -> stringResource(R.string.plugins_kind_hybrid)
-}
-
-@Composable
 private fun ScopeRequestConfirmDialog(
     prompt: PendingScopePrompt,
     backdrop: Backdrop?,
@@ -1292,6 +1422,67 @@ private fun ConflictEnableConfirmDialog(
             }
         }
     }
+}
+
+@Composable
+private fun EmptyStateCard(title: String, summary: String) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(text = title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colorScheme.onSurface)
+            Text(text = summary, fontSize = 13.sp, color = colorScheme.onSurfaceVariantSummary)
+        }
+    }
+}
+
+@Composable
+private fun SmallBadge(text: String, bg: Color, fg: Color) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(bg)
+            .padding(horizontal = 7.dp, vertical = 2.dp),
+    ) {
+        Text(text = text, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = fg)
+    }
+}
+
+@Composable
+private fun MetaLine(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            color = colorScheme.onSurfaceVariantSummary,
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = value,
+            fontSize = 12.sp,
+            fontFamily = FontFamily.Monospace,
+            color = colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun kindLabel(kind: PluginKind): String = when (kind) {
+    PluginKind.APP_HOOK -> stringResource(R.string.plugins_kind_app_hook)
+    PluginKind.RESOLVER -> stringResource(R.string.plugins_kind_resolver)
+    PluginKind.HYBRID -> stringResource(R.string.plugins_kind_hybrid)
 }
 
 private fun formatConflictList(conflicts: List<ScopeConflictDetector.ScopeConflict>): String =

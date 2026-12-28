@@ -46,7 +46,6 @@ import com.hchen.superlyricx.R
 import com.hchen.superlyricx.ui.data.LocalPagerState
 import com.hchen.superlyricx.ui.data.UIConstants
 import com.hchen.superlyricx.ui.effect.BgEffectBackground
-import com.hchen.superlyricx.ui.effect.BlurredBar
 import com.hchen.superlyricx.ui.effect.cardBlendColors
 import com.hchen.superlyricx.ui.effect.cardBlur
 import com.hchen.superlyricx.ui.effect.rememberBlurBackdrop
@@ -57,7 +56,7 @@ import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.basic.SmallTopAppBar
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.BlendColorEntry
 import top.yukonga.miuix.kmp.blur.BlurBlendMode
@@ -123,10 +122,8 @@ fun AboutLayout(
         )
     } else Modifier
 
-    val collapsed by remember { derivedStateOf { scrollProgress == 1f } }
-    val blurActive by remember(barBackdrop) { derivedStateOf { barBackdrop != null && scrollProgress == 1f } }
-    val barColor = if (blurActive) Color.Transparent else if (collapsed) MiuixTheme.colorScheme.surface else Color.Transparent
-    val titleColor = MiuixTheme.colorScheme.onSurface.copy(alpha = ((scrollProgress - 0.35f) / 0.65f).coerceIn(0f, 1f))
+    val collapsed by remember { derivedStateOf { scrollProgress >= 0.99f } }
+    val blurActive by remember(barBackdrop) { derivedStateOf { barBackdrop != null && scrollProgress >= 0.99f } }
     val density = LocalDensity.current
     val viewportHeightDp by remember {
         derivedStateOf { with(density) { lazyListState.layoutInfo.viewportSize.height.toDp() } }
@@ -141,15 +138,17 @@ fun AboutLayout(
         modifier = modifier.fillMaxSize(),
         popupHost = {},
         topBar = {
-            BlurredBar(backdrop = barBackdrop, blurEnabled = blurActive) {
-                SmallTopAppBar(
-                    title = stringResource(R.string.about),
-                    scrollBehavior = scrollBehavior,
-                    color = barColor,
-                    titleColor = titleColor,
-                    defaultWindowInsetsPadding = false,
-                )
-            }
+            GlassTopAppBar(
+                title = stringResource(R.string.about),
+                isContentScrolled = collapsed,
+                expandable = false,
+                progressiveBlur = blurActive,
+                backdrop = barBackdrop,
+                scrollBehavior = scrollBehavior,
+                titleAlpha = { ((scrollProgress - 0.35f) / 0.65f).coerceIn(0f, 1f) },
+                backgroundAlpha = { if (collapsed) 1f else 0f },
+                defaultWindowInsetsPadding = false,
+            )
         },
     ) { pv ->
         Box(modifier = if (barBackdrop != null) Modifier.layerBackdrop(barBackdrop) else Modifier) {

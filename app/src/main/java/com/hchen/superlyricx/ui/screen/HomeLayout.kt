@@ -48,7 +48,6 @@ import com.hchen.superlyricx.ui.data.LocalGlassBackdrop
 import com.hchen.superlyricx.ui.data.LocalPagerState
 import com.hchen.superlyricx.ui.data.LocalViewModel
 import com.hchen.superlyricx.ui.data.UIConstants
-import com.hchen.superlyricx.ui.effect.BlurredBar
 import com.hchen.superlyricx.ui.effect.rememberBlurBackdrop
 import com.hchen.superlyricx.utils.LauncherIconController
 import kotlinx.coroutines.delay
@@ -56,9 +55,7 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassDialog
@@ -66,6 +63,7 @@ import top.yukonga.miuix.kmp.glass.GlassDialogButton
 import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.glass.GlassTextField
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -123,23 +121,14 @@ fun HomeLayout(
         modifier = modifier.fillMaxSize(),
         popupHost = {},
         topBar = {
-            BlurredBar(backdrop = backdrop, blurEnabled = blurActive) {
-                if (isWideScreen) {
-                    SmallTopAppBar(
-                        title = stringResource(R.string.app_name),
-                        scrollBehavior = scrollBehavior,
-                        defaultWindowInsetsPadding = false,
-                        color = if (blurActive) Color.Transparent else colorScheme.surface,
-                    )
-                } else {
-                    TopAppBar(
-                        title = stringResource(R.string.app_name),
-                        scrollBehavior = scrollBehavior,
-                        defaultWindowInsetsPadding = false,
-                        color = if (blurActive) Color.Transparent else colorScheme.surface,
-                    )
-                }
-            }
+            GlassTopAppBar(
+                title = stringResource(R.string.app_name),
+                expandable = !isWideScreen,
+                progressiveBlur = blurActive,
+                backdrop = backdrop,
+                scrollBehavior = scrollBehavior,
+                defaultWindowInsetsPadding = false,
+            )
         },
     ) { pv ->
         Box(modifier = if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier) {

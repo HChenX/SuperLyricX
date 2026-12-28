@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -48,7 +47,6 @@ import com.hchen.superlyricx.ui.data.LocalPagerState
 import com.hchen.superlyricx.ui.data.UIConstants
 import com.hchen.superlyricx.ui.effect.BgEffectBackground
 import com.hchen.superlyricx.ui.effect.BgEffectTheme
-import com.hchen.superlyricx.ui.effect.BlurredBar
 import com.hchen.superlyricx.ui.effect.cardBlendColors
 import com.hchen.superlyricx.ui.effect.rememberBlurBackdrop
 import kotlinx.coroutines.launch
@@ -57,10 +55,10 @@ import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.GlassIconDropdownMenu
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.glass.glassPopupAnchor
 import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
@@ -204,8 +202,6 @@ fun ApiLayout(
     val menuBackdrop = rememberBlurBackdrop()
     val collapsed by remember { derivedStateOf { scrollProgress >= 0.85f } }
     val blurActive by remember(barBackdrop) { derivedStateOf { barBackdrop != null && scrollProgress >= 0.85f } }
-    val barColor = if (blurActive) Color.Transparent else if (collapsed) colorScheme.surface else Color.Transparent
-    val titleColor = colorScheme.onSurface.copy(alpha = ((scrollProgress - 0.35f) / 0.5f).coerceIn(0f, 1f))
     val isDark = isSystemInDarkTheme()
     val cardBlend = cardBlendColors(isDark)
     val density = LocalDensity.current
@@ -216,7 +212,7 @@ fun ApiLayout(
     val currentIndex = state.index
 
     Box(modifier = modifier.fillMaxSize()) {
-        // Record pageBackdrop ONLY around the page + top bar (strictly excluding GlassIconDropdownMenu)
+        // Record menuBackdrop ONLY around the page + top bar (strictly excluding GlassIconDropdownMenu)
         // so the glass dropdown samples the live page without self-sampling into transparency.
         Box(
             modifier = Modifier
@@ -227,15 +223,33 @@ fun ApiLayout(
                 modifier = Modifier.fillMaxSize(),
                 popupHost = {},
                 topBar = {
-                    BlurredBar(backdrop = barBackdrop, blurEnabled = blurActive) {
-                        SmallTopAppBar(
-                            title = stringResource(R.string.api),
-                            scrollBehavior = scrollBehavior,
-                            color = barColor,
-                            titleColor = titleColor,
-                            defaultWindowInsetsPadding = false,
-                        )
-                    }
+                    GlassTopAppBar(
+                        title = stringResource(R.string.api),
+                        isContentScrolled = collapsed,
+                        expandable = false,
+                        progressiveBlur = blurActive,
+                        backdrop = barBackdrop,
+                        scrollBehavior = scrollBehavior,
+                        titleAlpha = { ((scrollProgress - 0.35f) / 0.5f).coerceIn(0f, 1f) },
+                        backgroundAlpha = { if (collapsed) 1f else 0f },
+                        defaultWindowInsetsPadding = false,
+                        actions = {
+                            GlassIconButton(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                    showDebugMenu = !showDebugMenu
+                                },
+                                modifier = Modifier.glassPopupAnchor(debugMenuAnchor, 20.dp),
+                            ) {
+                                Icon(
+                                    imageVector = tuneIcon,
+                                    contentDescription = stringResource(R.string.api_debug),
+                                    tint = colorScheme.onSurface,
+                                    modifier = Modifier.glassPopupAnchorContent(debugMenuAnchor),
+                                )
+                            }
+                        },
+                    )
                 },
             ) { pv ->
                 val topBarPadding = pv.calculateTopPadding()
@@ -338,27 +352,6 @@ fun ApiLayout(
                         }
                     }
                 }
-            }
-
-            // Placed outside SmallTopAppBar/BlurredBar so GlassIconButton's floating shadow is never clipped.
-            GlassIconButton(
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
-                    showDebugMenu = !showDebugMenu
-                },
-                backdrop = barBackdrop,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .statusBarsPadding()
-                    .padding(top = 6.dp, end = 12.dp)
-                    .glassPopupAnchor(debugMenuAnchor, 20.dp),
-            ) {
-                Icon(
-                    imageVector = tuneIcon,
-                    contentDescription = stringResource(R.string.api_debug),
-                    tint = colorScheme.onSurface,
-                    modifier = Modifier.glassPopupAnchorContent(debugMenuAnchor),
-                )
             }
         }
 

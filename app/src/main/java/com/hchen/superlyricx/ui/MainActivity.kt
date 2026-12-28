@@ -61,7 +61,6 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.basic.VerticalDivider
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
@@ -70,6 +69,7 @@ import top.yukonga.miuix.kmp.glass.GlassDialogButton
 import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.glass.GlassNavigationBar
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.GridView
 import top.yukonga.miuix.kmp.icon.symbol.HorizontalSplit
@@ -229,8 +229,10 @@ class MainActivity : ComponentActivity() {
                                 .fillMaxSize()
                                 .padding(start = 18.dp, end = 12.dp),
                             topBar = {
-                                TopAppBar(
+                                GlassTopAppBar(
                                     title = stringResource(R.string.app_name),
+                                    progressiveBlur = backdrop != null,
+                                    backdrop = backdrop,
                                     scrollBehavior = scrollBehavior,
                                 )
                             },

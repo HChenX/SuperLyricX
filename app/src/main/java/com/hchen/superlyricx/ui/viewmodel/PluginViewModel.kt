@@ -55,8 +55,8 @@ data class PluginUiState(
     val activeScope: Set<String> = emptySet(),
     val conflictsByPluginId: Map<String, List<ScopeConflictDetector.ScopeConflict>> = emptyMap(),
     val storeItems: List<StorePluginItem> = emptyList(),
-    val storeDisclaimer: String = "",
     val storeRegistryUrl: String = PluginStoreRepository.DEFAULT_GITHUB_INDEX_URL,
+    val isRefreshingInstalled: Boolean = false,
     val isLoadingStore: Boolean = false,
     val isInstalling: Boolean = false,
     val storeError: String? = null,
@@ -64,7 +64,6 @@ data class PluginUiState(
     val pendingScopePrompt: PendingScopePrompt? = null,
     val pendingConflictEnable: PendingConflictEnablePrompt? = null,
     val selectedKindFilter: PluginKind? = null,
-    val searchQuery: String = "",
 )
 
 class PluginViewModel(
@@ -87,7 +86,10 @@ class PluginViewModel(
         refreshInstalledAndRuntime()
     }
 
-    fun refreshInstalledAndRuntime() {
+    fun refreshInstalledAndRuntime(showRefreshIndicator: Boolean = false) {
+        if (showRefreshIndicator) {
+            _state.value = _state.value.copy(isRefreshingInstalled = true)
+        }
         viewModelScope.launch {
             val (installed, states, scope) = withContext(Dispatchers.IO) {
                 val list = pluginRepo.listInstalled()
@@ -101,6 +103,7 @@ class PluginViewModel(
                 runtimeStates = states,
                 activeScope = scope,
                 conflictsByPluginId = computeConflictMap(installed),
+                isRefreshingInstalled = false,
             )
         }
     }
@@ -114,7 +117,6 @@ class PluginViewModel(
                 onSuccess = { index ->
                     _state.value = _state.value.copy(
                         storeItems = index.plugins,
-                        storeDisclaimer = index.disclaimer,
                         isLoadingStore = false,
                         storeError = null,
                     )
@@ -127,10 +129,6 @@ class PluginViewModel(
                 },
             )
         }
-    }
-
-    fun updateSearchQuery(query: String) {
-        _state.value = _state.value.copy(searchQuery = query)
     }
 
     fun selectKindFilter(kind: PluginKind?) {
