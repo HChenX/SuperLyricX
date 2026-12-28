@@ -16,8 +16,10 @@ import androidx.annotation.Nullable;
 import com.hchen.superlyricx.service.config.SlxLog;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -36,21 +38,39 @@ public final class SystemPlayStateListener {
     @NonNull
     private final Handler mCallbackHandler;
 
-    private final MediaSessionManager.OnActiveSessionsChangedListener mListener = controllers -> {
+    private final MediaSessionManager.OnActiveSessionsChangedListener mListener = this::onActiveSessionsChanged;
+
+    private void onActiveSessionsChanged(@Nullable List<MediaController> controllers) {
         if (controllers == null) return;
         long token = Binder.clearCallingIdentity();
         try {
             List<Map.Entry<MediaController, MediaControllerCallback>> toUnregister;
             List<MediaController> toRegister;
+            Set<String> previousPackages = new HashSet<>();
+            Set<String> currentPackages = new HashSet<>();
             synchronized (mCallbacks) {
                 toUnregister = new ArrayList<>(mCallbacks.entrySet());
+                for (MediaController oldController : mCallbacks.keySet()) {
+                    String pkg = oldController.getPackageName();
+                    if (!TextUtils.isEmpty(pkg)) previousPackages.add(pkg);
+                }
                 mCallbacks.clear();
                 toRegister = new ArrayList<>(controllers);
+                for (MediaController controller : toRegister) {
+                    String pkg = controller.getPackageName();
+                    if (!TextUtils.isEmpty(pkg)) currentPackages.add(pkg);
+                }
             }
             for (Map.Entry<MediaController, MediaControllerCallback> entry : toUnregister) {
                 try {
                     entry.getKey().unregisterCallback(entry.getValue());
                 } catch (Throwable ignored) {
+                }
+            }
+            for (String disappeared : previousPackages) {
+                if (!currentPackages.contains(disappeared)
+                    && !mRuntime.isSystemPlayStateListenerDisabled(disappeared)) {
+                    mRuntime.onSystemSessionDestroyed(disappeared);
                 }
             }
             for (MediaController controller : toRegister) {
@@ -59,7 +79,7 @@ public final class SystemPlayStateListener {
         } finally {
             Binder.restoreCallingIdentity(token);
         }
-    };
+    }
 
     public SystemPlayStateListener(@NonNull Context context, @NonNull LyricRuntime runtime) {
         mRuntime = runtime;

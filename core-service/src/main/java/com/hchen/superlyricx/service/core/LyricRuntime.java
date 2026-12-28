@@ -776,22 +776,29 @@ public final class LyricRuntime {
     public void onProcessDied(@NonNull String packageName, int pid) {
         if (packageName.isEmpty()) return;
         boolean wasNative = isNativePublisherProcess(packageName, pid);
-        boolean lastPid = wasNative && removeNativePublisherProcess(packageName, pid);
+        boolean lastNativePid = wasNative && removeNativePublisherProcess(packageName, pid);
+        boolean hasOtherProcess = mAms != null && hasRunningProcessForPackage(packageName, pid);
         boolean wasActive = false;
 
         synchronized (mLock) {
             Session session = mSessions.get(packageName);
-            boolean relevant = wasNative
-                ? (lastPid || (session != null && (session.publishingPid == pid || !session.nativePublished)))
-                : (session != null && TextUtils.equals(mActivePublisher, packageName));
-            if (!relevant) return;
+            boolean shouldClearSession;
+            if (wasNative) {
+                shouldClearSession = lastNativePid || (session != null && session.publishingPid == pid);
+            } else {
+                // Only tear down non-native media sessions when the package has no remaining live process
+                // (avoids false stops when a secondary :push / :ui process is reclaimed by LMK).
+                shouldClearSession = !hasOtherProcess && (session != null || TextUtils.equals(mActivePublisher, packageName));
+            }
+            if (!shouldClearSession) return;
 
             if (session != null) {
                 session.publishingPid = 0;
                 session.clear();
             }
-            if (lastPid || !wasNative) {
+            if (!hasOtherProcess || lastNativePid || !wasNative) {
                 mSessions.remove(packageName);
+                mNotificationCache.remove(packageName);
                 mStopGates.remove(packageName);
                 mStopEvidence.remove(packageName);
                 mPendingStopReasons.remove(packageName);
@@ -829,15 +836,33 @@ public final class LyricRuntime {
 
     @Nullable
     byte[] latestFrame() {
+        String candidate = mActivePublisher;
+        boolean candidateDead = candidate != null && mAms != null && !hasRunningProcessForPackage(candidate, -1);
+        String deadPublisher = null;
+        byte[] result;
         synchronized (mLock) {
+            if (candidateDead && TextUtils.equals(mActivePublisher, candidate)) {
+                deadPublisher = purgeDeadActivePublisherLocked(candidate);
+            }
             String active = mActivePublisher;
-            if (active == null) return mLastStopFrame;
-            Session session = mSessions.get(active);
-            if (session == null || session.lyric == null) return mLastStopFrame;
-            int index = session.fullLyric ? mTracker.indexNow() : 0;
-            long position = session.fullLyric ? Math.max(0L, mTracker.positionNow()) : session.positionMs;
-            return encode(Frame.full(session.lyric, buildStateLocked(session, index, position), active));
+            if (active == null) {
+                result = mLastStopFrame;
+            } else {
+                Session session = mSessions.get(active);
+                if (session == null || session.lyric == null) {
+                    result = mLastStopFrame;
+                } else {
+                    int index = session.fullLyric ? mTracker.indexNow() : 0;
+                    long position = session.fullLyric ? Math.max(0L, mTracker.positionNow()) : session.positionMs;
+                    result = encode(Frame.full(session.lyric, buildStateLocked(session, index, position), active));
+                }
+            }
         }
+        if (deadPublisher != null) {
+            final String dead = deadPublisher;
+            mDeathNotifier.execute(() -> notifyStop(dead, StopReason.PROCESS_DIED));
+        }
+        return result;
     }
 
     void registerReceiver(@NonNull ISuperLyricReceiver receiver, int uid, int pid, @NonNull String packageName) {
@@ -856,15 +881,76 @@ public final class LyricRuntime {
     @Nullable
     SuperLyricData latestLegacy(@NonNull String packageName, int uid) {
         boolean supportsFull = AccessPolicy.supportsFullLegacyLyric(packageName, uid);
+        String candidate = mActivePublisher;
+        boolean candidateDead = candidate != null && mAms != null && !hasRunningProcessForPackage(candidate, -1);
+        String deadPublisher = null;
+        SuperLyricData result = null;
         synchronized (mLock) {
+            if (candidateDead && TextUtils.equals(mActivePublisher, candidate)) {
+                deadPublisher = purgeDeadActivePublisherLocked(candidate);
+            }
             String active = mActivePublisher;
-            if (active == null) return null;
-            Session session = mSessions.get(active);
-            if (session == null || session.lyric == null) return null;
-            Lyric lyric = session.lyric;
-            int index = session.fullLyric ? legacyIndex(lyric, mTracker.indexNow()) : 0;
-            long position = session.fullLyric ? Math.max(0L, mTracker.positionNow()) : session.positionMs;
-            return LyricDocAdapter.projectLegacy(lyric, index, position, session.fullLyric, supportsFull);
+            if (active != null) {
+                Session session = mSessions.get(active);
+                if (session != null && session.lyric != null) {
+                    Lyric lyric = session.lyric;
+                    int index = session.fullLyric ? legacyIndex(lyric, mTracker.indexNow()) : 0;
+                    long position = session.fullLyric ? Math.max(0L, mTracker.positionNow()) : session.positionMs;
+                    result = LyricDocAdapter.projectLegacy(lyric, index, position, session.fullLyric, supportsFull);
+                }
+            }
+        }
+        if (deadPublisher != null) {
+            final String dead = deadPublisher;
+            mDeathNotifier.execute(() -> notifyStop(dead, StopReason.PROCESS_DIED));
+        }
+        return result;
+    }
+
+    @NonNull
+    private String purgeDeadActivePublisherLocked(@NonNull String active) {
+        SlxLog.i(TAG, "Purging residual lyric for dead publisher on latest() pull: pkg=" + active);
+        Session session = mSessions.remove(active);
+        if (session != null) session.clear();
+        mNotificationCache.remove(active);
+        mStopGates.remove(active);
+        mStopEvidence.remove(active);
+        mPendingStopReasons.remove(active);
+        mNativePublisherPids.remove(active);
+        mDisabledPlayStatePackages.remove(active);
+        mUniversalEngine.onSessionCleared(active);
+        mActivePublisher = null;
+        mTracker.stop();
+        mTracker.setLyrics(null);
+        byte[] stopFrame = encode(Frame.stop(new Stop(null, StopReason.PROCESS_DIED, active)));
+        if (stopFrame != null) mLastStopFrame = stopFrame;
+        return active;
+    }
+
+    private boolean hasRunningProcessForPackage(@NonNull String packageName, int excludePid) {
+        if (mAms == null) return true;
+        try {
+            Object pidsLock = Reflect.getObjectFieldIfExists(mAms, "mPidsSelfLocked");
+            if (pidsLock == null) return true;
+            synchronized (pidsLock) {
+                Object sizeObj = Reflect.callMethod(pidsLock, "size");
+                if (!(sizeObj instanceof Integer size)) return true;
+                for (int i = 0; i < size; i++) {
+                    Object proc = Reflect.callMethod(pidsLock, "valueAt", i);
+                    if (proc == null) continue;
+                    ApplicationInfo info = (ApplicationInfo) Reflect.getObjectFieldIfExists(proc, "info");
+                    if (info == null || !packageName.equals(info.packageName)) continue;
+                    Object pidObj = Reflect.getObjectFieldIfExists(proc, "mPid");
+                    int procPid = pidObj instanceof Number ? ((Number) pidObj).intValue() : 0;
+                    if (procPid > 0 && procPid != excludePid) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        } catch (Throwable ignored) {
+            // Fail open on unexpected ROM/AMS structure so playback is never falsely stopped.
+            return true;
         }
     }
 

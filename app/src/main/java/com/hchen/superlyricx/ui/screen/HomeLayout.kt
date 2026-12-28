@@ -305,7 +305,7 @@ private fun AuddKeyDialog(
     ) {
         GlassTextField(
             state = textFieldState,
-            lineLimits = TextFieldLineLimits.SingleLine,
+            lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 6),
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(Modifier.height(12.dp))
@@ -328,7 +328,7 @@ private fun AuddKeyDialog(
                 onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.Confirm)
                     focusManager.clearFocus()
-                    onSave(textFieldState.text.toString())
+                    onSave(textFieldState.text.toString().replace("\r", "").replace("\n", "").trim())
                     onDismiss()
                 },
                 modifier = Modifier.weight(1f),

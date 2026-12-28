@@ -152,6 +152,27 @@ class SuperLyricSystemService(
             }
         }
 
+        // Also cover recents-swipe / force-stop / OOM process teardown paths that bypass appDiedLocked.
+        hook("com.android.server.am.ActivityManagerService", cl) {
+            onMissing(MissingPolicy.IGNORE)
+
+            methods({ m ->
+                m.name == "handleAppDiedLocked" &&
+                    m.parameterTypes.isNotEmpty()
+            }) {
+                after {
+                    val runtime = sRuntime ?: return@after
+                    val app = argOrNull<Any>(0) ?: return@after
+                    val info = Reflect.getObjectFieldIfExists(app, "info") as? ApplicationInfo ?: return@after
+                    val pkg = info.packageName ?: return@after
+                    val pid = argOrNull<Number>(1)?.toInt()
+                        ?: (Reflect.getObjectFieldIfExists(app, "mPid") as? Number)?.toInt()
+                        ?: 0
+                    runtime.onProcessDied(pkg, pid)
+                }
+            }
+        }
+
         hook("com.android.server.notification.NotificationManagerService", cl) {
             onMissing(MissingPolicy.IGNORE)
 

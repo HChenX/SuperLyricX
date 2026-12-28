@@ -57,6 +57,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
@@ -101,9 +102,11 @@ import top.yukonga.miuix.kmp.glass.GlassDialogButton
 import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.glass.GlassIconButton
+import top.yukonga.miuix.kmp.glass.GlassScrollableTabRow
 import top.yukonga.miuix.kmp.glass.GlassSearchOverlay
 import top.yukonga.miuix.kmp.glass.GlassSearchOverlayDefaults
 import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
+import top.yukonga.miuix.kmp.glass.GlassTabRowDefaults
 import top.yukonga.miuix.kmp.glass.GlassTextField
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.glass.glassSearchBarTransition
@@ -645,18 +648,19 @@ private fun StorePluginsPage(
             }
 
             item(key = "store_kind_tabs") {
-                Box(
+                GlassScrollableTabRow(
+                    tabs = kindLabels,
+                    selectedIndex = selectedKindIdx,
+                    onSelect = { idx -> onSelectKind(kindOptions.getOrNull(idx)) },
+                    backdrop = backdrop,
+                    contentPadding = PaddingValues(horizontal = 12.dp),
+                    minTabWidth = 64.dp,
+                    tabGap = 8.dp,
+                    colors = GlassTabRowDefaults.primaryColors(),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                ) {
-                    MiuixSegmentedTabs(
-                        tabs = kindLabels,
-                        selectedIndex = selectedKindIdx,
-                        backdrop = backdrop,
-                        onSelect = { idx -> onSelectKind(kindOptions.getOrNull(idx)) },
-                    )
-                }
+                        .padding(vertical = 6.dp),
+                )
             }
 
             item(key = "store_animated_body") {
@@ -1164,24 +1168,36 @@ private fun PluginDetailDialog(
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 GlassDialogButton(
-                    onClick = { viewModel.movePluginPriority(manifest.id, -1) },
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                        viewModel.movePluginPriority(manifest.id, -1)
+                    },
                     modifier = Modifier.weight(1f),
                     role = GlassDialogButtonRole.Normal,
                 ) {
-                    Text(text = stringResource(R.string.plugins_priority_up), fontSize = 12.sp)
+                    Text(
+                        text = stringResource(R.string.plugins_priority_up),
+                        style = MiuixTheme.textStyles.button,
+                    )
                 }
                 GlassDialogButton(
-                    onClick = { viewModel.movePluginPriority(manifest.id, 1) },
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                        viewModel.movePluginPriority(manifest.id, 1)
+                    },
                     modifier = Modifier.weight(1f),
                     role = GlassDialogButtonRole.Normal,
                 ) {
-                    Text(text = stringResource(R.string.plugins_priority_down), fontSize = 12.sp)
+                    Text(
+                        text = stringResource(R.string.plugins_priority_down),
+                        style = MiuixTheme.textStyles.button,
+                    )
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 GlassDialogButton(
                     onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.Reject)
@@ -1200,7 +1216,10 @@ private fun PluginDetailDialog(
                     )
                 }
                 GlassDialogButton(
-                    onClick = onDismiss,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                        onDismiss()
+                    },
                     modifier = Modifier.weight(1f),
                     role = GlassDialogButtonRole.Primary,
                 ) {
@@ -1291,6 +1310,8 @@ private fun RegistryUrlDialog(
     onDismiss: () -> Unit,
     onSave: (String) -> Unit,
 ) {
+    val haptic = LocalHapticFeedback.current
+    val focusManager = LocalFocusManager.current
     val textState = rememberTextFieldState(initialText = currentUrl)
     LaunchedEffect(show, currentUrl) {
         if (show) textState.setTextAndPlaceCursorAtEnd(currentUrl)
@@ -1300,35 +1321,47 @@ private fun RegistryUrlDialog(
         backdrop = backdrop,
         title = stringResource(R.string.plugins_registry_settings),
         summary = stringResource(R.string.plugins_registry_hint),
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            focusManager.clearFocus()
+            onDismiss()
+        },
     ) {
         GlassTextField(
             state = textState,
-            label = stringResource(R.string.plugins_registry_settings),
-            lineLimits = TextFieldLineLimits.SingleLine,
+            lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 6),
             modifier = Modifier.fillMaxWidth(),
         )
-        Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Spacer(Modifier.height(12.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             GlassDialogButton(
                 onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.Reject)
+                    focusManager.clearFocus()
                     onSave(PluginStoreRepository.DEFAULT_GITHUB_INDEX_URL)
                     onDismiss()
                 },
                 modifier = Modifier.weight(1f),
                 role = GlassDialogButtonRole.Normal,
             ) {
-                Text(text = stringResource(R.string.plugins_registry_reset), fontSize = 12.sp)
+                Text(
+                    text = stringResource(R.string.plugins_registry_reset),
+                    style = MiuixTheme.textStyles.button,
+                )
             }
             GlassDialogButton(
                 onClick = {
-                    onSave(textState.text.toString())
+                    haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                    focusManager.clearFocus()
+                    onSave(textState.text.toString().replace("\r", "").replace("\n", "").trim())
                     onDismiss()
                 },
                 modifier = Modifier.weight(1f),
                 role = GlassDialogButtonRole.Primary,
             ) {
-                Text(text = stringResource(android.R.string.ok), style = MiuixTheme.textStyles.button)
+                Text(
+                    text = stringResource(android.R.string.ok),
+                    style = MiuixTheme.textStyles.button,
+                )
             }
         }
     }
