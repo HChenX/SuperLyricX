@@ -75,10 +75,9 @@ object AppHookPluginLoader {
 
         if (matching.isEmpty()) return
 
-        val configPrefsSupplier = {
-            runCatching { xposed.getRemotePreferences(PluginIpcProtocol.PLUGIN_CONFIG_PREFS_NAME) }.getOrNull()
-        }
+        val configPrefsSupplier = RemoteConfigPrefsSupplier(xposed)
         val httpClient = OkHttpPluginHttpClient()
+        val logSink = XposedPluginLogSink(xposed)
 
         for (record in matching) {
             val id = record.manifest.id
@@ -98,27 +97,25 @@ object AppHookPluginLoader {
                 val clazz = loaded.classLoader.loadClass(entryClass)
                 val instance = clazz.getDeclaredConstructor().newInstance() as AppHookPlugin
                 val config = PrefsPluginConfig(id, configPrefsSupplier, writable = false)
-                val logger = AndroidPluginLogger(id) { level, msg, tr ->
-                    if (tr != null) xposed.log(level, TAG, msg, tr) else xposed.log(level, TAG, msg)
-                }
+                val logger = AndroidPluginLogger(id, logSink)
                 val dexKit = LazyDexKitProvider(id) { null }
                 val bridge = AppPluginBridgeClient(id)
-                val ctx = object : AppHookContext {
-                    override val pluginId: String = id
-                    override val hostVersionCode: Int = hostVersionCode
-                    override val packageName: String = packageName
-                    override val processName: String = processName
-                    override val appClassLoader: ClassLoader = appClassLoader
-                    override val applicationInfo: ApplicationInfo = applicationInfo
-                    override val xposed: XposedInterface = xposed
-                    override val dexKit: PluginDexKitProvider = dexKit
-                    override val bridge: AppPluginBridge = bridge
-                    override val http: PluginHttpClient = httpClient
-                    override val parser: PluginLyricParser = KernelPluginLyricParser
-                    override val config: PluginConfig = config
-                    override val logger: PluginLogger = logger
-                    override fun openAsset(path: String): InputStream? = loaded.openAsset(path)
-                }
+                val ctx = LoadedAppHookContext(
+                    pluginId = id,
+                    hostVersionCode = hostVersionCode,
+                    packageName = packageName,
+                    processName = processName,
+                    appClassLoader = appClassLoader,
+                    applicationInfo = applicationInfo,
+                    xposed = xposed,
+                    dexKit = dexKit,
+                    bridge = bridge,
+                    http = httpClient,
+                    parser = KernelPluginLyricParser,
+                    config = config,
+                    logger = logger,
+                    assetOpener = loaded,
+                )
                 instance.onHookPackage(ctx)
                 circuitBreaker.markLoaded(id)
                 xposed.log(Log.INFO, TAG, "Loaded APP_HOOK plugin $id v${record.manifest.version} in $packageName")
@@ -127,6 +124,46 @@ object AppHookPluginLoader {
                 xposed.log(Log.ERROR, TAG, "Failed to load APP_HOOK plugin $id in $packageName", t)
             }
         }
+    }
+
+    /**
+     * Explicit named classes instead of invokedynamic lambdas / anonymous objects so R8's
+     * horizontal class merger never merges classes referencing compileOnly `XposedInterface`
+     * (`HookEntrance` / `ModuleEntrance`) into normal app-process lambdas (e.g. `androidx.lifecycle`
+     * or Compose).
+     */
+    private class RemoteConfigPrefsSupplier(
+        private val xposed: XposedInterface,
+    ) : () -> SharedPreferences? {
+        override fun invoke(): SharedPreferences? =
+            runCatching { xposed.getRemotePreferences(PluginIpcProtocol.PLUGIN_CONFIG_PREFS_NAME) }.getOrNull()
+    }
+
+    private class XposedPluginLogSink(
+        private val xposed: XposedInterface,
+    ) : (Int, String, Throwable?) -> Unit {
+        override fun invoke(level: Int, msg: String, tr: Throwable?) {
+            if (tr != null) xposed.log(level, TAG, msg, tr) else xposed.log(level, TAG, msg)
+        }
+    }
+
+    private class LoadedAppHookContext(
+        override val pluginId: String,
+        override val hostVersionCode: Int,
+        override val packageName: String,
+        override val processName: String,
+        override val appClassLoader: ClassLoader,
+        override val applicationInfo: ApplicationInfo,
+        override val xposed: XposedInterface,
+        override val dexKit: PluginDexKitProvider,
+        override val bridge: AppPluginBridge,
+        override val http: PluginHttpClient,
+        override val parser: PluginLyricParser,
+        override val config: PluginConfig,
+        override val logger: PluginLogger,
+        private val assetOpener: SlxpClassLoaderFactory.LoadedSlxp,
+    ) : AppHookContext {
+        override fun openAsset(path: String): InputStream? = assetOpener.openAsset(path)
     }
 
     private class AppPluginBridgeClient(

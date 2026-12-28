@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -32,6 +33,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -39,19 +41,23 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hchen.superlyricx.R
 import com.hchen.superlyricx.data.BlacklistAppItem
 import com.hchen.superlyricx.data.InstalledAppRepository
+import com.hchen.superlyricx.service.config.SlxPrefs
 import com.hchen.superlyricx.ui.data.LocalViewModel
 import com.hchen.superlyricx.ui.effect.rememberBlurBackdrop
 import com.hchen.superlyricx.ui.navigation.GlassBackNavigationIcon
 import com.hchen.superlyricx.ui.navigation.LocalNavigator
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.DropdownEntry
 import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Icon
@@ -107,26 +113,58 @@ fun BlacklistLayout(
     var showMoreMenu by remember { mutableStateOf(false) }
     val moreMenuAnchor = rememberGlassPopupAnchor()
 
-    var apps by remember { mutableStateOf<List<BlacklistAppItem>>(emptyList()) }
-    var isLoading by remember { mutableStateOf(true) }
-    var isRefreshing by remember { mutableStateOf(false) }
-
     // Snapshot of checked packages captured on page enter & pull-to-refresh so checked apps
     // automatically float to the top on enter/refresh without jumping mid-tap while toggling.
     var pinnedPackages by remember { mutableStateOf(blacklisted) }
 
-    fun reloadApps(showIndicator: Boolean) {
+    // Synchronously hydrate from the pre-warmed memory cache on frame 0 to avoid loading flicker
+    // and mid-transition layout jumps during the miuix-nav slide-in animation.
+    val initialCachedApps = remember {
+        InstalledAppRepository.getCachedApps(
+            blacklistedPackages = blacklisted,
+            includeAllLaunchable = false,
+        )
+    }
+    var apps by remember { mutableStateOf(initialCachedApps.orEmpty()) }
+    var isLoading by remember { mutableStateOf(initialCachedApps == null) }
+    var isRefreshing by remember { mutableStateOf(false) }
+
+    fun reloadApps(forceRefresh: Boolean, showIndicator: Boolean) {
         scope.launch {
-            if (showIndicator) isRefreshing = true else isLoading = true
             val currentBlacklist = viewModel.settings.value.blacklistedPackages
+            if (!forceRefresh) {
+                val cached = InstalledAppRepository.getCachedApps(
+                    blacklistedPackages = currentBlacklist,
+                    includeAllLaunchable = showAllApps,
+                )
+                if (cached != null) {
+                    apps = cached
+                    isLoading = false
+                    // Also check in background only if a hidden-launcher blacklisted pkg is missing.
+                    val hasMissingBlacklisted = currentBlacklist.any { pkg ->
+                        pkg !in SlxPrefs.PROTECTED_CORE_PACKAGES &&
+                            cached.none { it.packageName == pkg }
+                    }
+                    if (!hasMissingBlacklisted) return@launch
+                }
+            }
+            if (showIndicator) isRefreshing = true else if (apps.isEmpty()) isLoading = true
+            // When cold-loading on first entry, let the miuix-nav push animation settle before
+            // swapping in the full list so composition doesn't contend with the slide-in frames.
+            if (!forceRefresh && apps.isEmpty()) {
+                delay(240L)
+            }
             val loaded = withContext(Dispatchers.IO) {
                 InstalledAppRepository.loadApps(
                     context = context,
                     blacklistedPackages = currentBlacklist,
                     includeAllLaunchable = showAllApps,
+                    forceRefresh = forceRefresh,
                 )
             }
-            pinnedPackages = currentBlacklist
+            if (forceRefresh) {
+                pinnedPackages = currentBlacklist
+            }
             apps = loaded
             isLoading = false
             isRefreshing = false
@@ -134,7 +172,14 @@ fun BlacklistLayout(
     }
 
     LaunchedEffect(showAllApps) {
-        reloadApps(showIndicator = false)
+        reloadApps(forceRefresh = false, showIndicator = false)
+    }
+
+    val onToggleApp: (String, Boolean) -> Unit = remember(viewModel, haptic) {
+        { pkg, checked ->
+            haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+            viewModel.setPackageBlacklisted(pkg, checked)
+        }
     }
 
     val searchIcon = remember { MiuixIcons.Symbol.Search.toImageVector(defaultSize = 28.dp) }
@@ -189,15 +234,20 @@ fun BlacklistLayout(
     }
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
+    val cardColor = CardDefaults.defaultColors().color
+    val cardCorner = CardDefaults.CornerRadius
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(colorScheme.surface),
     ) {
+        // Only record the outer dropdown blur layer while the menu is open so normal scrolling
+        // and miuix-nav transitions don't pay for two nested full-screen RenderEffect passes.
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (menuBackdrop != null) Modifier.layerBackdrop(menuBackdrop) else Modifier),
+                .then(if (menuBackdrop != null && showMoreMenu) Modifier.layerBackdrop(menuBackdrop) else Modifier),
         ) {
             Scaffold(
                 modifier = Modifier.fillMaxSize(),
@@ -265,7 +315,7 @@ fun BlacklistLayout(
                 ) {
                     PullToRefresh(
                         isRefreshing = isRefreshing,
-                        onRefresh = { reloadApps(showIndicator = true) },
+                        onRefresh = { reloadApps(forceRefresh = true, showIndicator = true) },
                         contentPadding = PaddingValues(top = topPadding),
                         topAppBarScrollBehavior = scrollBehavior,
                         refreshTexts = refreshTexts,
@@ -316,35 +366,31 @@ fun BlacklistLayout(
                                 }
                             } else {
                                 if (pinnedApps.isNotEmpty()) {
-                                    item(key = "hdr_pinned") {
+                                    item(key = "hdr_pinned", contentType = "header") {
                                         SmallTitle(
                                             text = stringResource(R.string.blacklist_section_selected, pinnedApps.size),
                                             modifier = Modifier.padding(top = 6.dp),
                                         )
                                     }
-                                    item(key = "card_pinned") {
-                                        Card(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 12.dp)
-                                                .padding(bottom = 10.dp),
-                                        ) {
-                                            for (item in pinnedApps) {
-                                                BlacklistAppRow(
-                                                    item = item,
-                                                    checked = item.packageName in blacklisted,
-                                                    onCheckedChange = { checked ->
-                                                        haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                                                        viewModel.setPackageBlacklisted(item.packageName, checked)
-                                                    },
-                                                )
-                                            }
-                                        }
+                                    itemsIndexed(
+                                        items = pinnedApps,
+                                        key = { _, item -> "pinned_${item.packageName}" },
+                                        contentType = { _, _ -> "app_row" },
+                                    ) { index, item ->
+                                        BlacklistGroupedCardRow(
+                                            item = item,
+                                            checked = item.packageName in blacklisted,
+                                            isFirst = index == 0,
+                                            isLast = index == pinnedApps.lastIndex,
+                                            cardColor = cardColor,
+                                            cornerRadius = cardCorner,
+                                            onToggle = onToggleApp,
+                                        )
                                     }
                                 }
 
                                 if (otherApps.isNotEmpty()) {
-                                    item(key = "hdr_others") {
+                                    item(key = "hdr_others", contentType = "header") {
                                         SmallTitle(
                                             text = stringResource(
                                                 if (showAllApps) R.string.blacklist_section_all
@@ -354,24 +400,20 @@ fun BlacklistLayout(
                                             modifier = Modifier.padding(top = 6.dp),
                                         )
                                     }
-                                    item(key = "card_others") {
-                                        Card(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 12.dp)
-                                                .padding(bottom = 10.dp),
-                                        ) {
-                                            for (item in otherApps) {
-                                                BlacklistAppRow(
-                                                    item = item,
-                                                    checked = item.packageName in blacklisted,
-                                                    onCheckedChange = { checked ->
-                                                        haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                                                        viewModel.setPackageBlacklisted(item.packageName, checked)
-                                                    },
-                                                )
-                                            }
-                                        }
+                                    itemsIndexed(
+                                        items = otherApps,
+                                        key = { _, item -> "other_${item.packageName}" },
+                                        contentType = { _, _ -> "app_row" },
+                                    ) { index, item ->
+                                        BlacklistGroupedCardRow(
+                                            item = item,
+                                            checked = item.packageName in blacklisted,
+                                            isFirst = index == 0,
+                                            isLast = index == otherApps.lastIndex,
+                                            cardColor = cardColor,
+                                            cornerRadius = cardCorner,
+                                            onToggle = onToggleApp,
+                                        )
                                     }
                                 }
                             }
@@ -440,7 +482,11 @@ fun BlacklistLayout(
                         )
                     }
                 } else {
-                    items(matched, key = { "search_${it.packageName}" }) { item ->
+                    items(
+                        items = matched,
+                        key = { "search_${it.packageName}" },
+                        contentType = { "app_row" },
+                    ) { item ->
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -449,10 +495,7 @@ fun BlacklistLayout(
                             BlacklistAppRow(
                                 item = item,
                                 checked = item.packageName in blacklisted,
-                                onCheckedChange = { checked ->
-                                    haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                                    viewModel.setPackageBlacklisted(item.packageName, checked)
-                                },
+                                onToggle = onToggleApp,
                             )
                         }
                     }
@@ -463,16 +506,63 @@ fun BlacklistLayout(
 }
 
 @Composable
+private fun BlacklistGroupedCardRow(
+    item: BlacklistAppItem,
+    checked: Boolean,
+    isFirst: Boolean,
+    isLast: Boolean,
+    cardColor: Color,
+    cornerRadius: Dp,
+    onToggle: (String, Boolean) -> Unit,
+) {
+    val shape = remember(isFirst, isLast, cornerRadius) {
+        RoundedCornerShape(
+            topStart = if (isFirst) cornerRadius else 0.dp,
+            topEnd = if (isFirst) cornerRadius else 0.dp,
+            bottomStart = if (isLast) cornerRadius else 0.dp,
+            bottomEnd = if (isLast) cornerRadius else 0.dp,
+        )
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp)
+            .padding(bottom = if (isLast) 10.dp else 0.dp)
+            .clip(shape)
+            .background(cardColor),
+    ) {
+        BlacklistAppRow(
+            item = item,
+            checked = checked,
+            onToggle = onToggle,
+        )
+    }
+}
+
+private val AppIconShape = RoundedCornerShape(10.dp)
+
+@Composable
 private fun BlacklistAppRow(
     item: BlacklistAppItem,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
+    onToggle: (String, Boolean) -> Unit,
 ) {
     val context = LocalContext.current
-    val iconBitmap by produceState<ImageBitmap?>(initialValue = null, key1 = item.packageName) {
-        value = withContext(Dispatchers.IO) {
-            InstalledAppRepository.loadIcon(context, item.packageName)
+    val cachedIcon = remember(item.packageName) {
+        InstalledAppRepository.getCachedIcon(item.packageName)
+    }
+    val iconBitmap by produceState<ImageBitmap?>(
+        initialValue = cachedIcon,
+        key1 = item.packageName,
+    ) {
+        if (value == null) {
+            value = withContext(Dispatchers.IO) {
+                InstalledAppRepository.loadIcon(context, item.packageName)
+            }
         }
+    }
+    val onCheckedChange: (Boolean) -> Unit = remember(item.packageName, onToggle) {
+        { next -> onToggle(item.packageName, next) }
     }
     CheckboxPreference(
         title = item.appName,
@@ -485,7 +575,7 @@ private fun BlacklistAppRow(
                 modifier = Modifier
                     .padding(end = 12.dp)
                     .size(40.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(AppIconShape)
                     .background(colorScheme.surfaceContainerHigh),
                 contentAlignment = Alignment.Center,
             ) {

@@ -14,7 +14,6 @@ import com.hchen.hooktool.log.AndroidLog;
 import com.hchen.hooktool.util.prefs.PrefsTool;
 import com.hchen.superlyricapi.SuperLyric;
 import com.hchen.superlyricx.BuildConfig;
-import com.hchen.superlyricx.HookEntrance;
 import com.hchen.superlyricx.service.config.SlxPrefs;
 
 import java.util.List;
@@ -42,7 +41,7 @@ public class Application extends android.app.Application implements XposedServic
         HookConfig.setPrefsName(SlxPrefs.PREFS_NAME);
         SharedPreferences local = PrefsTool.prefs(this, SlxPrefs.PREFS_NAME);
         int localLevel = local != null ? local.getInt(SlxPrefs.KEY_LOG_LEVEL, 0) : 0;
-        HookConfig.setLogLevel(BuildConfig.DEBUG ? LOG_D : HookEntrance.mapLogLevel(localLevel));
+        HookConfig.setLogLevel(BuildConfig.DEBUG ? LOG_D : SlxPrefs.mapLogLevel(localLevel));
 
         XposedServiceHelper.registerListener(this);
 

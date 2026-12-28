@@ -1,9 +1,6 @@
 package com.hchen.superlyricx;
 
 import static com.hchen.hooktool.config.HookConfig.LOG_D;
-import static com.hchen.hooktool.config.HookConfig.LOG_E;
-import static com.hchen.hooktool.config.HookConfig.LOG_I;
-import static com.hchen.hooktool.config.HookConfig.LOG_W;
 
 import android.content.SharedPreferences;
 
@@ -89,12 +86,7 @@ public final class HookEntrance extends ModuleEntrance {
     }
 
     public static int mapLogLevel(int index) {
-        return switch (index) {
-            case 1 -> LOG_W;
-            case 2 -> LOG_E;
-            case 3 -> LOG_D;
-            default -> LOG_I;
-        };
+        return SlxPrefs.mapLogLevel(index);
     }
 
     private static SharedPreferences safeRemotePrefs() {

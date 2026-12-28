@@ -44,6 +44,14 @@ object SlxPrefs {
     )
 
     @JvmStatic
+    fun mapLogLevel(index: Int): Int = when (index) {
+        1 -> HookConfig.LOG_W
+        2 -> HookConfig.LOG_E
+        3 -> HookConfig.LOG_D
+        else -> HookConfig.LOG_I
+    }
+
+    @JvmStatic
     fun encodePackageSet(packages: Set<String>): String =
         packages.asSequence()
             .map { it.trim() }

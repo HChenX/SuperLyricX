@@ -6,12 +6,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.hchen.superlyricx.data.EngineStatusClient
+import com.hchen.superlyricx.data.InstalledAppRepository
 import com.hchen.superlyricx.data.SettingsRepository
 import com.hchen.superlyricx.network.recognition.RecognitionEngineMode
 import com.hchen.superlyricx.service.config.EngineSettings
 import com.hchen.superlyricx.service.config.EngineStatusSnapshot
 import com.hchen.superlyricx.ui.Application
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -40,6 +42,12 @@ class MainViewModel(
     init {
         Application.addPrefsReadyListener(prefsListener)
         refreshStatus()
+        // Lazily pre-warm the launchable app cache off the critical startup path so opening
+        // the Blacklist secondary screen renders instantaneously on frame 0.
+        viewModelScope.launch(Dispatchers.IO) {
+            delay(600L)
+            InstalledAppRepository.warmUp(appContext)
+        }
     }
 
     override fun onCleared() {
