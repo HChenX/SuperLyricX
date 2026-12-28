@@ -33,7 +33,33 @@ object SlxPrefs {
     const val KEY_RECOGNITION_MODE = "recognition_engine_mode"
     const val KEY_AUDD_API_KEY = "audd_api_key"
     const val KEY_OFFSET_CALIBRATION = "offset_calibration_enabled"
+    const val KEY_BLACKLISTED_PACKAGES = "blacklisted_packages"
     const val KEY_CACHE_CLEAR_EPOCH = "cache_clear_epoch"
+
+    val PROTECTED_CORE_PACKAGES: Set<String> = setOf(
+        "android",
+        "system",
+        "com.android.systemui",
+        "com.hchen.superlyricx",
+    )
+
+    @JvmStatic
+    fun encodePackageSet(packages: Set<String>): String =
+        packages.asSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && it !in PROTECTED_CORE_PACKAGES }
+            .distinct()
+            .sorted()
+            .joinToString("\n")
+
+    @JvmStatic
+    fun decodePackageSet(raw: String?): Set<String> {
+        if (raw.isNullOrBlank()) return emptySet()
+        return raw.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && it !in PROTECTED_CORE_PACKAGES }
+            .toCollection(LinkedHashSet())
+    }
 
     const val STATUS_SERVICE_NAME = "super_lyric.x.status"
     const val TX_GET_STATUS_JSON = 1
@@ -49,6 +75,7 @@ data class EngineSettings(
     val recognitionMode: RecognitionEngineMode = RecognitionEngineMode.DUAL,
     val auddApiKey: String = "",
     val offsetCalibrationEnabled: Boolean = true,
+    val blacklistedPackages: Set<String> = emptySet(),
 )
 
 enum class EngineResolutionState {
@@ -73,12 +100,38 @@ enum class EngineLyricSource {
     AUDD,
 }
 
+enum class OffsetCalibrationState {
+    IDLE,
+    DISABLED,
+    WAITING_CHECKPOINT,
+    CALIBRATING,
+    NEED_CONFIRMATION,
+    LOCKED,
+    KEEP_ZERO,
+    UNAVAILABLE,
+}
+
+enum class OffsetCalibrationMethod {
+    NONE,
+    CACHE,
+    BLUETOOTH,
+    RECOGNITION,
+    FINGERPRINT,
+    ENVELOPE,
+    PLUGIN,
+}
+
 data class EngineStatusSnapshot(
     val activePackage: String = "",
     val resolutionState: EngineResolutionState = EngineResolutionState.IDLE,
     val pollutionDetected: Boolean = false,
     val lyricSource: EngineLyricSource = EngineLyricSource.NONE,
     val offsetMs: Long = 0L,
+    val offsetCalibrationState: OffsetCalibrationState = OffsetCalibrationState.IDLE,
+    val offsetCalibrationMethod: OffsetCalibrationMethod = OffsetCalibrationMethod.NONE,
+    val offsetCheckpointIndex: Int = 0,
+    val offsetCheckpointTotal: Int = 0,
+    val offsetProvisionalMs: Long? = null,
     val title: String = "",
     val artist: String = "",
     val updatedAtMs: Long = 0L,
@@ -91,6 +144,11 @@ data class EngineStatusSnapshot(
         put("pollutionDetected", pollutionDetected)
         put("lyricSource", lyricSource.name)
         put("offsetMs", offsetMs)
+        put("offsetCalibrationState", offsetCalibrationState.name)
+        put("offsetCalibrationMethod", offsetCalibrationMethod.name)
+        if (offsetCheckpointIndex > 0) put("offsetCheckpointIndex", offsetCheckpointIndex)
+        if (offsetCheckpointTotal > 0) put("offsetCheckpointTotal", offsetCheckpointTotal)
+        if (offsetProvisionalMs != null) put("offsetProvisionalMs", offsetProvisionalMs)
         put("title", title)
         put("artist", artist)
         put("updatedAtMs", updatedAtMs)
@@ -113,6 +171,15 @@ data class EngineStatusSnapshot(
                         EngineLyricSource.valueOf(obj.optString("lyricSource", "NONE"))
                     }.getOrDefault(EngineLyricSource.NONE),
                     offsetMs = obj.optLong("offsetMs", 0L),
+                    offsetCalibrationState = runCatching {
+                        OffsetCalibrationState.valueOf(obj.optString("offsetCalibrationState", "IDLE"))
+                    }.getOrDefault(OffsetCalibrationState.IDLE),
+                    offsetCalibrationMethod = runCatching {
+                        OffsetCalibrationMethod.valueOf(obj.optString("offsetCalibrationMethod", "NONE"))
+                    }.getOrDefault(OffsetCalibrationMethod.NONE),
+                    offsetCheckpointIndex = obj.optInt("offsetCheckpointIndex", 0),
+                    offsetCheckpointTotal = obj.optInt("offsetCheckpointTotal", 0),
+                    offsetProvisionalMs = if (obj.has("offsetProvisionalMs")) obj.optLong("offsetProvisionalMs") else null,
                     title = obj.optString("title", ""),
                     artist = obj.optString("artist", ""),
                     updatedAtMs = obj.optLong("updatedAtMs", 0L),

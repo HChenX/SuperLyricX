@@ -262,13 +262,26 @@ class SuperLyricSystemService(
                 val mode = runCatching {
                     RecognitionEngineMode.valueOf(modeRaw ?: RecognitionEngineMode.DUAL.name)
                 }.getOrDefault(RecognitionEngineMode.DUAL)
+                val previousBlacklist = sCachedSettings.blacklistedPackages
+                val nextBlacklist = SlxPrefs.decodePackageSet(
+                    prefs.getString(SlxPrefs.KEY_BLACKLISTED_PACKAGES, "")
+                )
                 sCachedSettings = EngineSettings(
                     privilegedCaptureEnabled = prefs.getBoolean(SlxPrefs.KEY_PRIVILEGED_CAPTURE, true),
                     hookCaptureBypassEnabled = prefs.getBoolean(SlxPrefs.KEY_HOOK_CAPTURE_BYPASS, true),
                     recognitionMode = mode,
                     auddApiKey = prefs.getString(SlxPrefs.KEY_AUDD_API_KEY, "").orEmpty(),
                     offsetCalibrationEnabled = prefs.getBoolean(SlxPrefs.KEY_OFFSET_CALIBRATION, true),
+                    blacklistedPackages = nextBlacklist,
                 )
+                val addedBlacklist = nextBlacklist - previousBlacklist
+                val removedBlacklist = previousBlacklist - nextBlacklist
+                if (addedBlacklist.isNotEmpty()) {
+                    sRuntime?.onPackagesBlacklisted(addedBlacklist)
+                }
+                if (removedBlacklist.isNotEmpty()) {
+                    sRuntime?.onPackagesUnblacklisted(removedBlacklist)
+                }
                 val level = if (sForceDebugLog) {
                     HookConfig.LOG_D
                 } else {
@@ -285,7 +298,8 @@ class SuperLyricSystemService(
                     "Reloaded settings: privCap=${sCachedSettings.privilegedCaptureEnabled}" +
                         " hookBypass=${sCachedSettings.hookCaptureBypassEnabled}" +
                         " mode=${sCachedSettings.recognitionMode}" +
-                        " offsetCal=${sCachedSettings.offsetCalibrationEnabled} logLevel=$level",
+                        " offsetCal=${sCachedSettings.offsetCalibrationEnabled}" +
+                        " blacklist=${nextBlacklist.size} logLevel=$level",
                 )
             } catch (t: Throwable) {
                 if (sForceDebugLog) HookConfig.setLogLevel(HookConfig.LOG_D)

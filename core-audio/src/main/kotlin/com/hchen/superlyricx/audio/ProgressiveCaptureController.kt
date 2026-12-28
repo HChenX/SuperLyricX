@@ -162,6 +162,7 @@ class ProgressiveCaptureController(
             var accumulatedAfterGate = 0L
             var windowStartPosMs = -1L
             var gateOpenWallMs = 0L
+            var callbackOverheadWallMs = 0L
             var stalledMs = 0L
             var nextStage = 0
 
@@ -201,7 +202,11 @@ class ProgressiveCaptureController(
                     val actualWindowMs = (pcmSnapshot.size.toLong() * 1000L) / sampleRate
                     val liveEndPosMs = playbackPositionProvider().coerceAtLeast(0L)
                     val nowWall = wallClockMs()
-                    val elapsedWall = if (gateOpenWallMs > 0L) (nowWall - gateOpenWallMs).coerceAtLeast(0L) else 0L
+                    val elapsedWall = if (gateOpenWallMs > 0L) {
+                        (nowWall - gateOpenWallMs - callbackOverheadWallMs).coerceAtLeast(0L)
+                    } else {
+                        0L
+                    }
                     val refinedStartPosMs = if (liveEndPosMs >= actualWindowMs && liveEndPosMs > windowStartPosMs) {
                         (liveEndPosMs - actualWindowMs).coerceAtLeast(0L)
                     } else {
@@ -220,7 +225,10 @@ class ProgressiveCaptureController(
                     )
                     nextStage++
                     if (activeEpoch.get() != epoch || !active.get()) break
-                    if (onWindowReady(window)) {
+                    val cbStartWall = wallClockMs()
+                    val matched = onWindowReady(window)
+                    callbackOverheadWallMs += (wallClockMs() - cbStartWall).coerceAtLeast(0L)
+                    if (matched) {
                         hit = true
                         break
                     }

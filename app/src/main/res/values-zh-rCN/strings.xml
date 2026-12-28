@@ -29,6 +29,24 @@
     <string name="engine_pollution_clean">正常</string>
     <string name="engine_lyric_source">歌词来源</string>
     <string name="engine_offset_ms">时间偏移</string>
+    <string name="engine_offset_calibration">偏移校准</string>
+    <string name="engine_offset_cal_idle">待机</string>
+    <string name="engine_offset_cal_disabled">已关闭</string>
+    <string name="engine_offset_cal_waiting">等待采样</string>
+    <string name="engine_offset_cal_waiting_cp">等待检查点 (%1$d/%2$d)</string>
+    <string name="engine_offset_cal_calibrating">采样校准中 (%1$d/%2$d)</string>
+    <string name="engine_offset_cal_confirming">待复核 (%1$s)</string>
+    <string name="engine_offset_cal_locked">已锁定</string>
+    <string name="engine_offset_cal_locked_method">已锁定 · %1$s</string>
+    <string name="engine_offset_cal_keep_zero">已校准 · 无需偏移</string>
+    <string name="engine_offset_cal_keep_zero_method">已校准 · %1$s</string>
+    <string name="engine_offset_cal_unavailable">采样不可用</string>
+    <string name="engine_offset_method_cache">缓存复用</string>
+    <string name="engine_offset_method_bluetooth">蓝牙对齐</string>
+    <string name="engine_offset_method_recognition">听歌识曲</string>
+    <string name="engine_offset_method_fingerprint">音频指纹</string>
+    <string name="engine_offset_method_envelope">人声包络</string>
+    <string name="engine_offset_method_plugin">插件指定</string>
     <string name="engine_current_track">当前曲目</string>
 
     <!-- Engine Settings -->
@@ -48,6 +66,25 @@
     <string name="setting_audd_key_hint">输入 AudD 官方 REST API Token</string>
     <string name="setting_offset_calibration">偏移校准</string>
     <string name="setting_offset_calibration_summary">自动对齐歌词时间轴与实际播放进度</string>
+    <string name="nav_back">返回</string>
+    <string name="blacklist_title">应用黑名单</string>
+    <string name="blacklist_entry_summary_empty">未排除任何应用 · 防止视频类软件触发听歌识曲</string>
+    <string name="blacklist_entry_summary_count">已排除 %1$d 个应用 · 彻底不走歌词解析与听歌识曲</string>
+    <string name="blacklist_search">搜索应用</string>
+    <string name="blacklist_search_hint">搜索应用名称或包名…</string>
+    <string name="blacklist_search_empty">未找到匹配的应用</string>
+    <string name="blacklist_filter_options">筛选菜单</string>
+    <string name="blacklist_show_all_apps">显示全部可启动应用</string>
+    <string name="blacklist_clear_all">清空黑名单</string>
+    <string name="blacklist_hint_media">仅列出具备媒体播放能力的应用。勾选后立即彻底跳过模块（免重启），下拉刷新或下次进入自动置顶。</string>
+    <string name="blacklist_hint_all">当前显示全部可启动应用。勾选后立即彻底跳过模块（免重启），下拉刷新或下次进入自动置顶。</string>
+    <string name="blacklist_section_selected">已排除 (%1$d)</string>
+    <string name="blacklist_section_media">媒体相关应用 (%1$d)</string>
+    <string name="blacklist_section_all">其他应用 (%1$d)</string>
+    <string name="blacklist_loading">正在扫描应用…</string>
+    <string name="blacklist_loading_summary">正在筛选符合条件的媒体类软件</string>
+    <string name="blacklist_empty">暂无符合条件的应用</string>
+    <string name="blacklist_empty_summary">下拉可刷新列表，或点击右上角菜单开启「显示全部可启动应用」</string>
 
     <!-- General Settings -->
     <string name="settings_general_section">常规</string>

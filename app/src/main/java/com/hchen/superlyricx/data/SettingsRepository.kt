@@ -127,6 +127,7 @@ object SettingsRepository {
             recognitionMode = mode,
             auddApiKey = prefs.getString(SlxPrefs.KEY_AUDD_API_KEY, "").orEmpty(),
             offsetCalibrationEnabled = prefs.getBoolean(SlxPrefs.KEY_OFFSET_CALIBRATION, true),
+            blacklistedPackages = SlxPrefs.decodePackageSet(prefs.getString(SlxPrefs.KEY_BLACKLISTED_PACKAGES, "")),
         )
     }
 
@@ -143,6 +144,7 @@ object SettingsRepository {
                 putString(SlxPrefs.KEY_RECOGNITION_MODE, settings.recognitionMode.name)
                 putString(SlxPrefs.KEY_AUDD_API_KEY, settings.auddApiKey)
                 putBoolean(SlxPrefs.KEY_OFFSET_CALIBRATION, settings.offsetCalibrationEnabled)
+                putString(SlxPrefs.KEY_BLACKLISTED_PACKAGES, SlxPrefs.encodePackageSet(settings.blacklistedPackages))
             }
         }
         writeTo(PrefsTool.prefs(context, SlxPrefs.PREFS_NAME))

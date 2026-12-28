@@ -29,6 +29,24 @@
     <string name="engine_pollution_clean">Clean</string>
     <string name="engine_lyric_source">Source</string>
     <string name="engine_offset_ms">Offset</string>
+    <string name="engine_offset_calibration">Offset Calibration</string>
+    <string name="engine_offset_cal_idle">Idle</string>
+    <string name="engine_offset_cal_disabled">Disabled</string>
+    <string name="engine_offset_cal_waiting">Waiting</string>
+    <string name="engine_offset_cal_waiting_cp">Waiting (%1$d/%2$d)</string>
+    <string name="engine_offset_cal_calibrating">Sampling (%1$d/%2$d)</string>
+    <string name="engine_offset_cal_confirming">Confirming (%1$s)</string>
+    <string name="engine_offset_cal_locked">Locked</string>
+    <string name="engine_offset_cal_locked_method">Locked · %1$s</string>
+    <string name="engine_offset_cal_keep_zero">Aligned · No offset</string>
+    <string name="engine_offset_cal_keep_zero_method">Aligned · %1$s</string>
+    <string name="engine_offset_cal_unavailable">Unavailable</string>
+    <string name="engine_offset_method_cache">Cache</string>
+    <string name="engine_offset_method_bluetooth">Bluetooth</string>
+    <string name="engine_offset_method_recognition">Recognition</string>
+    <string name="engine_offset_method_fingerprint">Fingerprint</string>
+    <string name="engine_offset_method_envelope">Envelope</string>
+    <string name="engine_offset_method_plugin">Plugin</string>
     <string name="engine_current_track">Track</string>
 
     <!-- Engine Settings -->
@@ -48,6 +66,25 @@
     <string name="setting_audd_key_hint">Enter your AudD REST API token</string>
     <string name="setting_offset_calibration">Offset Calibration</string>
     <string name="setting_offset_calibration_summary">Automatically align lyric timing with playback audio</string>
+    <string name="nav_back">Back</string>
+    <string name="blacklist_title">App Blacklist</string>
+    <string name="blacklist_entry_summary_empty">No apps excluded · Prevent video apps from triggering recognition</string>
+    <string name="blacklist_entry_summary_count">Excluded: %1$d · Bypass lyric resolution and audio recognition</string>
+    <string name="blacklist_search">Search apps</string>
+    <string name="blacklist_search_hint">Search app name or package…</string>
+    <string name="blacklist_search_empty">No matching apps</string>
+    <string name="blacklist_filter_options">Filter options</string>
+    <string name="blacklist_show_all_apps">Show all launchable apps</string>
+    <string name="blacklist_clear_all">Clear blacklist</string>
+    <string name="blacklist_hint_media">Showing media-capable apps only. Checked apps completely bypass SuperLyricX immediately and move to the top on refresh or next visit.</string>
+    <string name="blacklist_hint_all">Showing all launchable apps. Checked apps completely bypass SuperLyricX immediately and move to the top on refresh or next visit.</string>
+    <string name="blacklist_section_selected">Excluded (%1$d)</string>
+    <string name="blacklist_section_media">Media Apps (%1$d)</string>
+    <string name="blacklist_section_all">Other Apps (%1$d)</string>
+    <string name="blacklist_loading">Scanning apps…</string>
+    <string name="blacklist_loading_summary">Filtering media-capable installed applications</string>
+    <string name="blacklist_empty">No eligible apps found</string>
+    <string name="blacklist_empty_summary">Pull down to refresh or enable \"Show all launchable apps\" from the top-right menu</string>
 
     <!-- General Settings -->
     <string name="settings_general_section">General</string>

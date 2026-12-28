@@ -1,9 +1,84 @@
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.provider.ValueSource
+import org.gradle.api.provider.ValueSourceParameters
+import java.io.File
+import java.security.MessageDigest
 import java.util.Properties
 
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
 }
+
+abstract class GitBuildHashValueSource : ValueSource<String, GitBuildHashValueSource.Parameters> {
+    interface Parameters : ValueSourceParameters {
+        val rootDir: DirectoryProperty
+    }
+
+    override fun obtain(): String {
+        val dir = parameters.rootDir.get().asFile
+        return try {
+            val commit = runGit(dir, "rev-parse", "--short=7", "HEAD").trim()
+            if (commit.isEmpty()) return fallbackHash()
+
+            val statusLines = runGit(dir, "status", "--porcelain")
+                .lineSequence()
+                .map { it.trimEnd() }
+                .filter { line ->
+                    if (line.length < 4) return@filter false
+                    val path = line.substring(3).trim()
+                    !path.startsWith(".idea/") &&
+                        !path.startsWith(".kotlin/") &&
+                        !path.startsWith(".gradle/")
+                }
+                .toList()
+
+            if (statusLines.isEmpty()) {
+                commit
+            } else {
+                val md = MessageDigest.getInstance("SHA-256")
+                md.update(commit.toByteArray(Charsets.UTF_8))
+                for (line in statusLines) {
+                    md.update(line.toByteArray(Charsets.UTF_8))
+                    md.update(0)
+                    if (line.startsWith("?? ")) {
+                        val rel = line.substring(3).trim().removeSurrounding("\"")
+                        val file = File(dir, rel)
+                        if (file.isFile && file.length() <= 1_048_576L) {
+                            md.update(file.readBytes())
+                        }
+                    }
+                }
+                md.update(runGitBytes(dir, "diff", "HEAD"))
+                val diffHex = md.digest().take(3).joinToString("") { "%02x".format(it) }
+                "$commit-d$diffHex"
+            }
+        } catch (_: Throwable) {
+            fallbackHash()
+        }
+    }
+
+    private fun runGit(dir: File, vararg args: String): String =
+        String(runGitBytes(dir, *args), Charsets.UTF_8)
+
+    private fun runGitBytes(dir: File, vararg args: String): ByteArray {
+        val proc = ProcessBuilder(listOf("git") + args.toList())
+            .directory(dir)
+            .redirectErrorStream(false)
+            .start()
+        val out = proc.inputStream.readBytes()
+        proc.waitFor()
+        return if (proc.exitValue() == 0) out else ByteArray(0)
+    }
+
+    private fun fallbackHash(): String =
+        (System.currentTimeMillis() / 1_000L).toString(16).takeLast(7)
+}
+
+val buildHash: String = providers.of(GitBuildHashValueSource::class) {
+    parameters.rootDir.set(rootProject.layout.projectDirectory)
+}.get()
 
 android {
     val properties = Properties()
@@ -43,6 +118,7 @@ android {
         targetSdk = 37
         versionCode = 100
         versionName = "1.0.0"
+        buildConfigField("String", "BUILD_HASH", "\"$buildHash\"")
 
         ndk {
             @Suppress("ChromeOsAbiSupport")
@@ -116,7 +192,7 @@ androidComponents {
             val vName = output.versionName.get()
             val vCode = output.versionCode.get()
             (output as? com.android.build.api.variant.impl.VariantOutputImpl)?.outputFileName?.set(
-                "SuperLyricX-v${vName}-${vCode}-${buildType}.apk"
+                "SuperLyricX-v${vName}-${vCode}-${buildHash}-${buildType}.apk"
             )
         }
     }
@@ -137,6 +213,7 @@ dependencies {
     implementation(libs.miuix.preference.android)
     implementation(libs.miuix.blur.android)
     implementation(libs.miuix.glass.android)
+    implementation(libs.miuix.nav.android)
     implementation(libs.miuix.icons.symbol.android)
     implementation(libs.miuix.material.android)
     implementation(libs.miuix.squircle.android)

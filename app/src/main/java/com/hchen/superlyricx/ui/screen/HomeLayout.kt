@@ -44,11 +44,15 @@ import androidx.compose.ui.unit.sp
 import com.hchen.superlyricx.R
 import com.hchen.superlyricx.network.recognition.RecognitionEngineMode
 import com.hchen.superlyricx.service.config.EngineStatusSnapshot
+import com.hchen.superlyricx.service.config.OffsetCalibrationMethod
+import com.hchen.superlyricx.service.config.OffsetCalibrationState
 import com.hchen.superlyricx.ui.data.LocalGlassBackdrop
 import com.hchen.superlyricx.ui.data.LocalPagerState
 import com.hchen.superlyricx.ui.data.LocalViewModel
 import com.hchen.superlyricx.ui.data.UIConstants
 import com.hchen.superlyricx.ui.effect.rememberBlurBackdrop
+import com.hchen.superlyricx.ui.navigation.AppRoute
+import com.hchen.superlyricx.ui.navigation.LocalNavigator
 import com.hchen.superlyricx.utils.LauncherIconController
 import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Card
@@ -82,6 +86,7 @@ fun HomeLayout(
     val haptic = LocalHapticFeedback.current
     val viewModel = LocalViewModel.current
     val pagerState = LocalPagerState.current
+    val navigator = LocalNavigator.current
 
     val settings by viewModel.settings.collectAsState()
     val logLevel by viewModel.logLevel.collectAsState()
@@ -208,6 +213,21 @@ fun HomeLayout(
                             onCheckedChange = { viewModel.setOffsetCalibration(it) },
                             title = stringResource(R.string.setting_offset_calibration),
                             summary = stringResource(R.string.setting_offset_calibration_summary),
+                        )
+                        ArrowPreference(
+                            title = stringResource(R.string.blacklist_title),
+                            summary = if (settings.blacklistedPackages.isNotEmpty()) {
+                                stringResource(
+                                    R.string.blacklist_entry_summary_count,
+                                    settings.blacklistedPackages.size,
+                                )
+                            } else {
+                                stringResource(R.string.blacklist_entry_summary_empty)
+                            },
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                navigator.push(AppRoute.Blacklist)
+                            },
                         )
                     }
                 }
@@ -392,6 +412,11 @@ private fun EngineStatusCard(
                     status.lyricSource.name
                 },
             )
+            StatusRow(
+                label = stringResource(R.string.engine_offset_calibration),
+                value = offsetCalibrationLabel(status),
+                tone = offsetCalibrationTone(status.offsetCalibrationState),
+            )
             val offsetPrefix = if (status.offsetMs > 0L) "+" else ""
             StatusRow(
                 label = stringResource(R.string.engine_offset_ms),
@@ -401,13 +426,85 @@ private fun EngineStatusCard(
     }
 }
 
+private enum class StatusBadgeTone {
+    PLAIN,
+    PRIMARY,
+    SUCCESS,
+    AMBER,
+    WARN,
+}
+
+@Composable
+private fun offsetCalibrationLabel(status: EngineStatusSnapshot): String {
+    val methodName = offsetMethodLabel(status.offsetCalibrationMethod)
+    return when (status.offsetCalibrationState) {
+        OffsetCalibrationState.IDLE -> stringResource(R.string.engine_offset_cal_idle)
+        OffsetCalibrationState.DISABLED -> stringResource(R.string.engine_offset_cal_disabled)
+        OffsetCalibrationState.WAITING_CHECKPOINT -> if (status.offsetCheckpointTotal > 0) {
+            stringResource(
+                R.string.engine_offset_cal_waiting_cp,
+                status.offsetCheckpointIndex.coerceAtLeast(1),
+                status.offsetCheckpointTotal,
+            )
+        } else {
+            stringResource(R.string.engine_offset_cal_waiting)
+        }
+        OffsetCalibrationState.CALIBRATING -> stringResource(
+            R.string.engine_offset_cal_calibrating,
+            status.offsetCheckpointIndex.coerceAtLeast(1),
+            status.offsetCheckpointTotal.coerceAtLeast(1),
+        )
+        OffsetCalibrationState.NEED_CONFIRMATION -> {
+            val prov = status.offsetProvisionalMs ?: 0L
+            val sign = if (prov > 0L) "+" else ""
+            stringResource(R.string.engine_offset_cal_confirming, "${sign}${prov} ms")
+        }
+        OffsetCalibrationState.LOCKED -> if (methodName.isNotEmpty()) {
+            stringResource(R.string.engine_offset_cal_locked_method, methodName)
+        } else {
+            stringResource(R.string.engine_offset_cal_locked)
+        }
+        OffsetCalibrationState.KEEP_ZERO -> if (methodName.isNotEmpty()) {
+            stringResource(R.string.engine_offset_cal_keep_zero_method, methodName)
+        } else {
+            stringResource(R.string.engine_offset_cal_keep_zero)
+        }
+        OffsetCalibrationState.UNAVAILABLE -> stringResource(R.string.engine_offset_cal_unavailable)
+    }
+}
+
+@Composable
+private fun offsetMethodLabel(method: OffsetCalibrationMethod): String = when (method) {
+    OffsetCalibrationMethod.NONE -> ""
+    OffsetCalibrationMethod.CACHE -> stringResource(R.string.engine_offset_method_cache)
+    OffsetCalibrationMethod.BLUETOOTH -> stringResource(R.string.engine_offset_method_bluetooth)
+    OffsetCalibrationMethod.RECOGNITION -> stringResource(R.string.engine_offset_method_recognition)
+    OffsetCalibrationMethod.FINGERPRINT -> stringResource(R.string.engine_offset_method_fingerprint)
+    OffsetCalibrationMethod.ENVELOPE -> stringResource(R.string.engine_offset_method_envelope)
+    OffsetCalibrationMethod.PLUGIN -> stringResource(R.string.engine_offset_method_plugin)
+}
+
+private fun offsetCalibrationTone(state: OffsetCalibrationState): StatusBadgeTone = when (state) {
+    OffsetCalibrationState.IDLE, OffsetCalibrationState.DISABLED -> StatusBadgeTone.PLAIN
+    OffsetCalibrationState.WAITING_CHECKPOINT, OffsetCalibrationState.CALIBRATING -> StatusBadgeTone.PRIMARY
+    OffsetCalibrationState.NEED_CONFIRMATION -> StatusBadgeTone.AMBER
+    OffsetCalibrationState.LOCKED, OffsetCalibrationState.KEEP_ZERO -> StatusBadgeTone.SUCCESS
+    OffsetCalibrationState.UNAVAILABLE -> StatusBadgeTone.WARN
+}
+
 @Composable
 private fun StatusRow(
     label: String,
     value: String,
     highlight: Boolean = false,
     warn: Boolean = false,
+    tone: StatusBadgeTone? = null,
 ) {
+    val resolvedTone = tone ?: when {
+        warn -> StatusBadgeTone.WARN
+        highlight -> StatusBadgeTone.PRIMARY
+        else -> StatusBadgeTone.PLAIN
+    }
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -419,15 +516,19 @@ private fun StatusRow(
             color = colorScheme.onSurfaceVariantSummary,
         )
         Spacer(Modifier.width(12.dp))
-        val badgeBg = when {
-            warn -> Color(0xFFE53935).copy(alpha = 0.16f)
-            highlight -> colorScheme.primaryContainer.copy(alpha = 0.7f)
-            else -> Color.Transparent
+        val badgeBg = when (resolvedTone) {
+            StatusBadgeTone.WARN -> Color(0xFFE53935).copy(alpha = 0.16f)
+            StatusBadgeTone.AMBER -> Color(0xFFFF8F00).copy(alpha = 0.18f)
+            StatusBadgeTone.SUCCESS -> Color(0xFF2E7D32).copy(alpha = 0.16f)
+            StatusBadgeTone.PRIMARY -> colorScheme.primaryContainer.copy(alpha = 0.7f)
+            StatusBadgeTone.PLAIN -> Color.Transparent
         }
-        val textColor = when {
-            warn -> Color(0xFFD32F2F)
-            highlight -> colorScheme.onPrimaryContainer
-            else -> colorScheme.onSurface
+        val textColor = when (resolvedTone) {
+            StatusBadgeTone.WARN -> Color(0xFFD32F2F)
+            StatusBadgeTone.AMBER -> Color(0xFFE65100)
+            StatusBadgeTone.SUCCESS -> Color(0xFF2E7D32)
+            StatusBadgeTone.PRIMARY -> colorScheme.onPrimaryContainer
+            StatusBadgeTone.PLAIN -> colorScheme.onSurface
         }
         Box(
             modifier = Modifier
@@ -439,7 +540,7 @@ private fun StatusRow(
                 text = value,
                 fontSize = 12.sp,
                 fontFamily = FontFamily.Monospace,
-                fontWeight = if (highlight || warn) FontWeight.SemiBold else FontWeight.Medium,
+                fontWeight = if (resolvedTone != StatusBadgeTone.PLAIN) FontWeight.SemiBold else FontWeight.Medium,
                 color = textColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

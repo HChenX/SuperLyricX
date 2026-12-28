@@ -214,7 +214,7 @@ fun AboutLayout(
                                 scaleY = 1f - versionProgress * 0.05f
                             },
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        text = "${BuildConfig.VERSION_NAME}_${BuildConfig.VERSION_CODE} | ${BuildConfig.BUILD_TYPE.replaceFirstChar { it.uppercase() }}",
+                        text = "${BuildConfig.VERSION_NAME}_${BuildConfig.VERSION_CODE} (${BuildConfig.BUILD_HASH}) | ${BuildConfig.BUILD_TYPE.replaceFirstChar { it.uppercase() }}",
                         fontSize = 14.sp,
                         textAlign = TextAlign.Center,
                     )

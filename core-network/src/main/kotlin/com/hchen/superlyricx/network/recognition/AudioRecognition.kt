@@ -431,6 +431,7 @@ class RecognitionOrchestrator(
         mode: RecognitionEngineMode,
         request: RecognitionRequest,
         allowCache: Boolean = true,
+        acceptResult: (RecognitionResult) -> Boolean = { true },
         isCancelled: () -> Boolean = { false },
     ): RecognitionResult? {
         if (mode == RecognitionEngineMode.OFF) return null
@@ -470,6 +471,14 @@ class RecognitionOrchestrator(
                 val result = provider.recognize(request)
                 breaker.recordSuccess(provider.name)
                 if (result != null) {
+                    if (!acceptResult(result)) {
+                        NetworkDiag.d(
+                            "Recognition",
+                            "${provider.name} result rejected by validator: \"${result.title}\" / \"${result.artist}\"" +
+                                " offset=${result.matchOffsetMs}ms; trying next provider",
+                        )
+                        continue
+                    }
                     NetworkDiag.d(
                         "Recognition",
                         "${provider.name} matched: \"${result.title}\" / \"${result.artist}\"" +

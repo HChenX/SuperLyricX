@@ -35,8 +35,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.hchen.superlyricapi.SuperLyric
 import com.hchen.superlyricx.R
@@ -47,8 +49,12 @@ import com.hchen.superlyricx.ui.data.LocalPluginViewModel
 import com.hchen.superlyricx.ui.data.LocalViewModel
 import com.hchen.superlyricx.ui.data.UIConstants
 import com.hchen.superlyricx.ui.effect.rememberBlurBackdrop
+import com.hchen.superlyricx.ui.navigation.AppRoute
+import com.hchen.superlyricx.ui.navigation.LocalNavigator
+import com.hchen.superlyricx.ui.navigation.Navigator
 import com.hchen.superlyricx.ui.screen.AboutLayout
 import com.hchen.superlyricx.ui.screen.ApiLayout
+import com.hchen.superlyricx.ui.screen.BlacklistLayout
 import com.hchen.superlyricx.ui.screen.HomeLayout
 import com.hchen.superlyricx.ui.screen.PluginsLayout
 import com.hchen.superlyricx.ui.viewmodel.MainViewModel
@@ -75,6 +81,13 @@ import top.yukonga.miuix.kmp.icon.symbol.GridView
 import top.yukonga.miuix.kmp.icon.symbol.HorizontalSplit
 import top.yukonga.miuix.kmp.icon.symbol.Info
 import top.yukonga.miuix.kmp.icon.symbol.Music1
+import top.yukonga.miuix.kmp.nav.core.NavCornerClipMode
+import top.yukonga.miuix.kmp.nav.core.NavDisplay
+import top.yukonga.miuix.kmp.nav.core.NavDisplayEffects
+import top.yukonga.miuix.kmp.nav.core.rememberNavBackStack
+import top.yukonga.miuix.kmp.nav.core.rememberNavSystemCornerRadius
+import top.yukonga.miuix.kmp.nav.transition.NavSwipeDirection
+import top.yukonga.miuix.kmp.nav.transition.NavTransitions
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -114,6 +127,9 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        val backStack = rememberNavBackStack<AppRoute>(AppRoute.Main)
+        val navigator = remember(backStack) { Navigator(backStack) }
+
         var showUnavailable by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) {
             if (!SuperLyric.isAvailable()) showUnavailable = true
@@ -124,20 +140,52 @@ class MainActivity : ComponentActivity() {
             LocalPluginViewModel provides pluginViewModel,
             LocalPagerState provides pagerState,
             LocalHandlePagerChange provides handlePagerChange,
+            LocalNavigator provides navigator,
         ) {
             MiuixTheme(controller = themeController) {
-                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                    val isWideScreen = UIConstants.isWideScreen(maxWidth.value, maxHeight.value)
-                    if (isWideScreen) {
-                        WideScreenLayout(
-                            showUnavailable = showUnavailable,
-                            onDismissUnavailable = { showUnavailable = false },
-                        )
-                    } else {
-                        CompactScreenLayout(
-                            showUnavailable = showUnavailable,
-                            onDismissUnavailable = { showUnavailable = false },
-                        )
+                val navCornerRadius = rememberNavSystemCornerRadius()
+                val surfaceColor = colorScheme.surface
+                val effects = remember(navCornerRadius, surfaceColor) {
+                    NavDisplayEffects(
+                        enableCornerClip = true,
+                        cornerClipRadius = navCornerRadius,
+                        cornerClipMode = NavCornerClipMode.Leading,
+                        dimAmount = 0.5f,
+                        blockInputDuringTransition = true,
+                        backdropColor = surfaceColor,
+                    )
+                }
+                val swipeBackDirection = if (LocalLayoutDirection.current == LayoutDirection.Rtl) {
+                    NavSwipeDirection.RightToLeft
+                } else {
+                    NavSwipeDirection.LeftToRight
+                }
+
+                NavDisplay(
+                    backStack = backStack,
+                    modifier = Modifier.fillMaxSize(),
+                    onBack = { navigator.pop() },
+                    transition = NavTransitions.MiuixDefault,
+                    effects = effects,
+                ) {
+                    entry<AppRoute.Main>(swipeDismiss = swipeBackDirection) {
+                        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                            val isWideScreen = UIConstants.isWideScreen(maxWidth.value, maxHeight.value)
+                            if (isWideScreen) {
+                                WideScreenLayout(
+                                    showUnavailable = showUnavailable,
+                                    onDismissUnavailable = { showUnavailable = false },
+                                )
+                            } else {
+                                CompactScreenLayout(
+                                    showUnavailable = showUnavailable,
+                                    onDismissUnavailable = { showUnavailable = false },
+                                )
+                            }
+                        }
+                    }
+                    entry<AppRoute.Blacklist>(swipeDismiss = swipeBackDirection) {
+                        BlacklistLayout()
                     }
                 }
             }

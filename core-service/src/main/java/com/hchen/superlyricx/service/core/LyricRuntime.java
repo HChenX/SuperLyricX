@@ -37,6 +37,7 @@ import com.hchen.superlyricx.service.config.EngineLyricSource;
 import com.hchen.superlyricx.service.config.EngineSettings;
 import com.hchen.superlyricx.service.config.EngineStatusSnapshot;
 import com.hchen.superlyricx.service.config.SlxLog;
+import com.hchen.superlyricx.service.config.SlxPrefs;
 import com.hchen.superlyricx.service.engine.UniversalLyricEngine;
 import com.hchen.superlyricx.service.plugin.PluginCoordinator;
 import com.hchen.superlyricx.service.publisher.PlaybackTracker;
@@ -171,12 +172,13 @@ public final class LyricRuntime {
                 @Override
                 public long currentPlaybackPositionMs(@NonNull String packageName) {
                     synchronized (mLock) {
-                        if (TextUtils.equals(mActivePublisher, packageName)) {
+                        Session s = mSessions.get(packageName);
+                        if (TextUtils.equals(mActivePublisher, packageName)
+                            && s != null && s.fullLyric && s.lyric != null) {
                             return mTracker.rawPositionNow();
                         }
-                        Session s = mSessions.get(packageName);
                         if (s != null && s.playbackState != null) {
-                            return Math.max(0L, s.playbackState.getPosition());
+                            return extrapolatePlaybackPositionMs(s.playbackState);
                         }
                         return 0L;
                     }
@@ -288,6 +290,53 @@ public final class LyricRuntime {
         return mDisabledPlayStatePackages.contains(packageName);
     }
 
+    public boolean isPackageBlacklisted(@NonNull String packageName) {
+        if (packageName.isEmpty() || SlxPrefs.INSTANCE.getPROTECTED_CORE_PACKAGES().contains(packageName)) {
+            return false;
+        }
+        return mSettingsSupplier.get().getBlacklistedPackages().contains(packageName);
+    }
+
+    public void onPackagesBlacklisted(@NonNull Set<String> packages) {
+        if (packages.isEmpty()) return;
+        for (String pkg : packages) {
+            if (pkg == null || pkg.isEmpty() || SlxPrefs.INSTANCE.getPROTECTED_CORE_PACKAGES().contains(pkg)) {
+                continue;
+            }
+            cancelPendingStop(pkg);
+            byte[] stopFrame = null;
+            boolean wasActive;
+            synchronized (mLock) {
+                wasActive = clearSessionLocked(pkg, StopReason.CLEARED);
+                mSessions.remove(pkg);
+                mNotificationCache.remove(pkg);
+                mStopGates.remove(pkg);
+                mStopEvidence.remove(pkg);
+                mPendingStopReasons.remove(pkg);
+                if (wasActive) {
+                    stopFrame = encode(Frame.stop(new Stop(null, StopReason.CLEARED, pkg)));
+                    if (stopFrame != null) mLastStopFrame = stopFrame;
+                }
+            }
+            if (wasActive) {
+                SlxLog.i(TAG, "Cleared active lyric for newly blacklisted package: pkg=" + pkg);
+                SuperLyricData empty = new SuperLyricData();
+                notifyReceiver(pkg, "onStop", cap -> empty,
+                    (receiver, publisher, payload) -> receiver.onStop(publisher, payload));
+                notifyFrames(pkg, stopFrame);
+            }
+        }
+    }
+
+    public void onPackagesUnblacklisted(@NonNull Set<String> packages) {
+        SystemPlayStateListener listener = mPlayStateListener;
+        if (packages.isEmpty() || listener == null) return;
+        for (String pkg : packages) {
+            if (pkg == null || pkg.isEmpty() || isPackageBlacklisted(pkg)) continue;
+            listener.syncCurrentStateForPackage(pkg);
+        }
+    }
+
     private synchronized int ensureNativePublisher(int pid, @NonNull String packageName, int uid) {
         Set<Integer> pids = mNativePublisherPids.get(packageName);
         if (pids != null && pids.contains(pid)) return RESULT_OK;
@@ -332,7 +381,7 @@ public final class LyricRuntime {
     // ---- 3.x inbound ----
 
     void sendLyric(int pid, @NonNull String packageName, int uid, @Nullable SuperLyricData data) {
-        if (data == null || packageName.isEmpty()) return;
+        if (data == null || packageName.isEmpty() || isPackageBlacklisted(packageName)) return;
         if (ensureNativePublisher(pid, packageName, uid) != RESULT_OK) return;
 
         Lyric incoming = LyricSanitizer.sanitizeLyric(LyricDocAdapter.fromLegacy(data));
@@ -432,6 +481,7 @@ public final class LyricRuntime {
 
     int publishFrame(int pid, @NonNull String packageName, int uid, @Nullable byte[] raw) {
         if (packageName.isEmpty()) return RESULT_REJECTED_NOT_REGISTERED;
+        if (isPackageBlacklisted(packageName)) return RESULT_REJECTED;
         if (raw == null || raw.length == 0) return RESULT_REJECTED_MALFORMED;
         if (raw.length > Frame.MAX_SIZE) return RESULT_PAYLOAD_TOO_LARGE;
 
@@ -554,6 +604,7 @@ public final class LyricRuntime {
     }
 
     void applyEngineOffset(@NonNull String packageName, long offsetMs) {
+        if (isPackageBlacklisted(packageName)) return;
         Lyric lyric = null;
         int index = -1;
         long position = 0L;
@@ -579,7 +630,7 @@ public final class LyricRuntime {
     }
 
     void publishEngineLyric(@NonNull String packageName, @NonNull LyricDoc doc, long offsetMs) {
-        if (isNativePublisher(packageName)) return;
+        if (isNativePublisher(packageName) || isPackageBlacklisted(packageName)) return;
         Lyric converted = LyricSanitizer.sanitizeLyric(LyricDocAdapter.toLyric(doc));
         if (converted == null) return;
 
@@ -639,12 +690,14 @@ public final class LyricRuntime {
 
     public void onNotificationPosted(@NonNull String packageName, @Nullable String title,
                                      @Nullable String text, @Nullable String subText) {
-        if (packageName.isEmpty()) return;
+        if (packageName.isEmpty() || isPackageBlacklisted(packageName)) return;
         mNotificationCache.put(packageName, new NotifSnapshot(title, text, subText));
     }
 
     public void onSystemMetadataChanged(@NonNull String packageName, @Nullable MediaMetadata metadata) {
-        if (metadata == null || packageName.isEmpty() || isSystemPlayStateListenerDisabled(packageName)) return;
+        if (metadata == null || packageName.isEmpty()
+            || isSystemPlayStateListenerDisabled(packageName)
+            || isPackageBlacklisted(packageName)) return;
 
         String mediaId = metadata.getString(MediaMetadata.METADATA_KEY_MEDIA_ID);
         String title = metadata.getString(MediaMetadata.METADATA_KEY_TITLE);
@@ -666,7 +719,8 @@ public final class LyricRuntime {
             if (session.lyric != null && session.lyric.getDuration() <= 0L && duration > 0L) {
                 session.lyric = LyricDocAdapter.withDuration(session.lyric, duration);
             }
-            positionMs = session.playbackState != null ? session.playbackState.getPosition() : -1L;
+            positionMs = session.playbackState != null
+                ? extrapolatePlaybackPositionMs(session.playbackState) : -1L;
         }
 
         if (isNativePublisher(packageName)) return;
@@ -695,7 +749,9 @@ public final class LyricRuntime {
     }
 
     public void onSystemPlaybackStateChanged(@NonNull String packageName, @NonNull PlaybackState state) {
-        if (packageName.isEmpty() || isSystemPlayStateListenerDisabled(packageName)) return;
+        if (packageName.isEmpty()
+            || isSystemPlayStateListenerDisabled(packageName)
+            || isPackageBlacklisted(packageName)) return;
 
         SlxLog.d(TAG, "PlaybackState: pkg=" + packageName + " state=" + state.getState()
             + " pos=" + state.getPosition() + "ms speed=" + state.getPlaybackSpeed()
@@ -1284,6 +1340,24 @@ public final class LyricRuntime {
     private String lyricIdLocked(@NonNull String packageName) {
         Session s = mSessions.get(packageName);
         return (s != null && s.lyric != null) ? s.lyric.getId() : null;
+    }
+
+    static long extrapolatePlaybackPositionMs(@Nullable PlaybackState state) {
+        if (state == null) return 0L;
+        long basePos = Math.max(0L, state.getPosition());
+        int st = state.getState();
+        if (st == PlaybackState.STATE_PLAYING
+            || st == PlaybackState.STATE_FAST_FORWARDING
+            || st == PlaybackState.STATE_REWINDING) {
+            long updateTime = state.getLastPositionUpdateTime();
+            if (updateTime > 0L) {
+                long elapsed = Math.max(0L, SystemClock.elapsedRealtime() - updateTime);
+                float speed = state.getPlaybackSpeed();
+                if (!Float.isFinite(speed) || speed <= 0f) speed = 1f;
+                return Math.max(0L, basePos + (long) (elapsed * speed));
+            }
+        }
+        return basePos;
     }
 
     static int legacyIndex(@NonNull Lyric lyric, int index) {

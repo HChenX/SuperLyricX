@@ -75,6 +75,18 @@ class MainViewModel(
         updateSettings(_settings.value.copy(offsetCalibrationEnabled = enabled))
     }
 
+    fun setPackageBlacklisted(packageName: String, blacklisted: Boolean) {
+        val current = _settings.value.blacklistedPackages
+        val updated = if (blacklisted) current + packageName else current - packageName
+        if (updated == current) return
+        updateSettings(_settings.value.copy(blacklistedPackages = updated))
+    }
+
+    fun clearBlacklist() {
+        if (_settings.value.blacklistedPackages.isEmpty()) return
+        updateSettings(_settings.value.copy(blacklistedPackages = emptySet()))
+    }
+
     fun setLogLevel(levelIndex: Int) {
         _logLevel.value = levelIndex
         viewModelScope.launch(Dispatchers.IO) {
