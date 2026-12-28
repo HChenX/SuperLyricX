@@ -9,7 +9,6 @@ import java.util.Base64
 import java.util.zip.CRC32
 import kotlin.math.ln
 import kotlin.math.max
-import kotlin.math.roundToInt
 
 data class ShazamSignature(
     val uri: String,
@@ -34,19 +33,22 @@ data class ShazamSignature(
 }
 
 /**
- * Pure Kotlin Shazam v2 audio signature generator (SongRec algorithm, zero native/ML code).
+ * Pure Kotlin Shazam v2 audio signature generator (exact SongRec algorithm, zero native/ML code).
  *
- * Processes 16kHz mono PCM via 2048-point Hann-windowed STFT (128-sample hop), performs
- * 2D time-frequency peak spreading & local maximum extraction across four Shazam bands,
- * and serializes into Shazam's 48-byte CRC32 header + TLV band payload (`data:audio/vnd.shazam.sig;base64,...`).
+ * Processes 16kHz mono PCM in 128-sample hops through a 2048-sample ring buffer with a symmetric
+ * Hann window, performs 2D time-frequency peak spreading & local maximum extraction across four
+ * Shazam frequency bands, and serializes into Shazam's 48-byte CRC32 header + TLV band payload
+ * (`data:audio/vnd.shazam.sig;base64,...`).
  */
 object ShazamSignatureGenerator {
 
     const val TARGET_SAMPLE_RATE = 16_000
     private const val FFT_SIZE = 2048
+    private const val FFT_MASK = FFT_SIZE - 1
     private const val HOP_SIZE = 128
     private const val SPECTRUM_BINS = FFT_SIZE / 2 + 1 // 1025
     private const val RING_SIZE = 256
+    private const val RING_MASK = RING_SIZE - 1
     private const val MIN_SAMPLES = FFT_SIZE + HOP_SIZE * 16
 
     private const val MAGIC_1 = 0xcafe2580.toInt()
@@ -58,6 +60,7 @@ object ShazamSignatureGenerator {
         // Matches SongRec's numpy.hanning(2050)[1:-1] symmetric Hann window.
         0.5 * (1.0 - kotlin.math.cos(2.0 * kotlin.math.PI * (i + 1) / (FFT_SIZE + 1)))
     }
+    private val TIME_SPREAD_OFFSETS = intArrayOf(1, 3, 6)
     private val FREQ_NEIGHBOR_OFFSETS = intArrayOf(-10, -7, -4, -3, 1, 2, 5, 8)
     private val TIME_NEIGHBOR_OFFSETS = intArrayOf(-53, -45, 165, 172, 179, 186, 193, 200, 214, 221, 228, 235, 242, 249)
 
@@ -89,6 +92,9 @@ object ShazamSignatureGenerator {
     private fun generateFrom16kShorts(samples: ShortArray): ShazamSignature? {
         if (samples.size < MIN_SAMPLES) return null
 
+        val sampleRing = ShortArray(FFT_SIZE)
+        var sampleRingIdx = 0
+
         val fftRing = Array(RING_SIZE) { DoubleArray(SPECTRUM_BINS) }
         val spreadRing = Array(RING_SIZE) { DoubleArray(SPECTRUM_BINS) }
         val real = DoubleArray(FFT_SIZE)
@@ -100,10 +106,13 @@ object ShazamSignatureGenerator {
         var ringPos = 0
         var offset = 0
 
-        while (offset + FFT_SIZE <= samples.size) {
-            // 1. Windowed FFT
+        while (offset + HOP_SIZE <= samples.size) {
+            // 1. Append next 128-sample hop into the 2048-sample ring buffer (exact SongRec do_fft)
+            System.arraycopy(samples, offset, sampleRing, sampleRingIdx, HOP_SIZE)
+            sampleRingIdx = (sampleRingIdx + HOP_SIZE) and FFT_MASK
+
             for (i in 0 until FFT_SIZE) {
-                real[i] = samples[offset + i].toDouble() * HANN_WINDOW[i]
+                real[i] = sampleRing[(i + sampleRingIdx) and FFT_MASK].toDouble() * HANN_WINDOW[i]
                 imag[i] = 0.0
             }
             Fft.forward(real, imag)
@@ -121,36 +130,32 @@ object ShazamSignatureGenerator {
             for (bin in 0 until SPECTRUM_BINS - 2) {
                 spread[bin] = max(spec[bin], max(spec[bin + 1], spec[bin + 2]))
             }
-            spread[SPECTRUM_BINS - 2] = max(spec[SPECTRUM_BINS - 2], spec[SPECTRUM_BINS - 1])
+            spread[SPECTRUM_BINS - 2] = spec[SPECTRUM_BINS - 2]
             spread[SPECTRUM_BINS - 1] = spec[SPECTRUM_BINS - 1]
 
-            // 3. Time spreading backward across offsets -2, -4, -7
-            val spreadsBack = intArrayOf(2, 4, 7)
-            for (back in spreadsBack) {
-                if (numSpreads >= back) {
-                    val targetSlot = (ringPos - back + RING_SIZE) % RING_SIZE
-                    val targetArr = spreadRing[targetSlot]
-                    for (bin in 0 until SPECTRUM_BINS) {
-                        if (spread[bin] > targetArr[bin]) {
-                            targetArr[bin] = spread[bin]
-                        }
+            // 3. Time spreading backward across offsets 1, 3, 6 (exact SongRec do_peak_spreading)
+            for (back in TIME_SPREAD_OFFSETS) {
+                val targetSlot = (ringPos - back) and RING_MASK
+                val targetArr = spreadRing[targetSlot]
+                for (bin in 0 until SPECTRUM_BINS) {
+                    if (spread[bin] > targetArr[bin]) {
+                        targetArr[bin] = spread[bin]
                     }
                 }
             }
 
-            ringPos = (ringPos + 1) % RING_SIZE
+            ringPos = (ringPos + 1) and RING_MASK
             numSpreads++
 
-            // 4. Peak recognition once history reaches 46 frames (exact SongRec constellation rules)
+            // 4. Peak recognition once history reaches 46 frames (exact SongRec do_peak_recognition)
             if (numSpreads >= 46) {
                 val candidatePass = numSpreads - 46
-                val candidateSlot = (ringPos - 46 + RING_SIZE) % RING_SIZE
-                val candidateSpec = fftRing[candidateSlot]
-                val spreadMinus49 = spreadRing[(ringPos - 49 + RING_SIZE) % RING_SIZE]
+                val candidateSpec = fftRing[(ringPos - 46) and RING_MASK]
+                val spreadMinus49 = spreadRing[(ringPos - 49) and RING_MASK]
 
                 for (bin in 10 until 1015) {
                     val value = candidateSpec[bin]
-                    if (value < 1.0 / 64.0) continue
+                    if (value < 1.0 / 64.0 || value < spreadMinus49[bin - 1]) continue
 
                     // Frequency neighborhood check in spread[-49]
                     var maxFreqNeighbor = 0.0
@@ -163,29 +168,26 @@ object ShazamSignatureGenerator {
                     // Time neighborhood check across surrounding spread frames at bin - 1
                     var maxTimeNeighbor = maxFreqNeighbor
                     for (dt in TIME_NEIGHBOR_OFFSETS) {
-                        val slot = ((ringPos + dt) % RING_SIZE + RING_SIZE) % RING_SIZE
+                        val slot = (ringPos + dt) and RING_MASK
                         val n = spreadRing[slot][bin - 1]
                         if (n > maxTimeNeighbor) maxTimeNeighbor = n
                     }
                     if (value <= maxTimeNeighbor) continue
 
-                    // Quadratic peak magnitude & parabolic frequency interpolation
-                    val logBefore = max(1.0 / 64.0, candidateSpec[bin - 1])
-                    val logCenter = max(1.0 / 64.0, value)
-                    val logAfter = max(1.0 / 64.0, candidateSpec[bin + 1])
+                    // Parabolic frequency interpolation & log magnitude (exact SongRec formula)
+                    val peakMagD = max(ln(value), 1.0 / 64.0) * 1477.3 + 6144.0
+                    val peakMagBefore = max(ln(candidateSpec[bin - 1]), 1.0 / 64.0) * 1477.3 + 6144.0
+                    val peakMagAfter = max(ln(candidateSpec[bin + 1]), 1.0 / 64.0) * 1477.3 + 6144.0
 
-                    val peakMag = (ln(logCenter) * 1477.3 + 6144.0).roundToInt().coerceIn(0, 65535)
-                    val peakMagBefore = (ln(logBefore) * 1477.3 + 6144.0).roundToInt().toDouble()
-                    val peakMagAfter = (ln(logAfter) * 1477.3 + 6144.0).roundToInt().toDouble()
-
-                    val peakVariation1 = peakMag * 2.0 - peakMagBefore - peakMagAfter
+                    val peakVariation1 = peakMagD * 2.0 - peakMagBefore - peakMagAfter
                     val peakVariation2 = if (peakVariation1 > 1e-6) {
                         (peakMagAfter - peakMagBefore) * 32.0 / peakVariation1
                     } else {
                         0.0
                     }
 
-                    val correctedBin = (bin * 64 + peakVariation2.roundToInt()).coerceIn(0, 65535)
+                    val peakMag = peakMagD.toInt().coerceIn(0, 65535)
+                    val correctedBin = (bin * 64 + peakVariation2.toInt()).coerceIn(0, 65535)
                     val freqHz = correctedBin.toDouble() * (TARGET_SAMPLE_RATE.toDouble() / 2.0 / (FFT_SIZE / 2.0) / 64.0)
                     val bandIdx = bandForFreqHz(freqHz)
                     if (bandIdx < 0) continue
@@ -211,11 +213,11 @@ object ShazamSignatureGenerator {
         )
     }
 
-    private fun bandForFreqHz(freqHz: Double): Int = when {
-        freqHz >= 250.0 && freqHz < 520.0 -> 0
-        freqHz >= 520.0 && freqHz < 1450.0 -> 1
-        freqHz >= 1450.0 && freqHz < 3500.0 -> 2
-        freqHz >= 3500.0 && freqHz <= 5500.0 -> 3
+    private fun bandForFreqHz(freqHz: Double): Int = when (freqHz.toInt()) {
+        in 250..519 -> 0
+        in 520..1449 -> 1
+        in 1450..3499 -> 2
+        in 3500..5500 -> 3
         else -> -1
     }
 
@@ -257,7 +259,7 @@ object ShazamSignatureGenerator {
         val buffer = ByteBuffer.allocate(fullSize).order(ByteOrder.LITTLE_ENDIAN)
         buffer.putInt(MAGIC_1)
         buffer.putInt(0) // placeholder for CRC32
-        buffer.putInt(bodySize)
+        buffer.putInt(bodySize) // size_minus_header (= data.len - 48)
         buffer.putInt(MAGIC_2)
         buffer.putInt(0)
         buffer.putInt(0)
@@ -268,9 +270,9 @@ object ShazamSignatureGenerator {
         buffer.putInt(numSamples + (TARGET_SAMPLE_RATE * 0.24).toInt())
         buffer.putInt((15 shl 19) + 0x40000)
 
-        // Top-level TLV container (0x40000000)
+        // Top-level TLV container (0x40000000): size MUST repeat size_minus_header (bodySize)
         buffer.putInt(0x40000000)
-        buffer.putInt(contents.size)
+        buffer.putInt(bodySize)
         buffer.put(contents)
 
         val result = buffer.array()

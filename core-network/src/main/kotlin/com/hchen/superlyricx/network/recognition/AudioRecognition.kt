@@ -170,16 +170,22 @@ class ShazamRecognitionProvider(
     override fun recognize(request: RecognitionRequest): RecognitionResult? {
         val sig = request.bundle.shazam ?: return null
         val uuid1 = UUID.randomUUID().toString().uppercase()
-        val uuid2 = UUID.randomUUID().toString().uppercase()
+        val uuid2 = UUID.randomUUID().toString().lowercase()
         val url = "https://amp.shazam.com/discovery/v5/en/US/android/-/tag/$uuid1/$uuid2" +
-            "?sync=true&webv3=true&sampling=true&connected=&shazamapiversion=v3&sharehub=true&hubv5minorversion=v5.1&hidelb=true&video=v3"
+            "?sync=true&webv3=true&sampling=true&connected=&shazamapiversion=v3&sharehub=true&video=v3"
 
+        val nowMs = System.currentTimeMillis()
         val payload = JSONObject().apply {
-            put("timestamp", System.currentTimeMillis())
-            put("timezone", "UTC")
+            put("geolocation", JSONObject().apply {
+                put("altitude", 300)
+                put("latitude", 45)
+                put("longitude", 2)
+            })
+            put("timestamp", nowMs)
+            put("timezone", "Europe/Paris")
             put("signature", JSONObject().apply {
                 put("samplems", sig.sampleMs)
-                put("timestamp", System.currentTimeMillis())
+                put("timestamp", nowMs)
                 put("uri", sig.uri)
             })
         }
@@ -265,12 +271,16 @@ class NeteaseAfpRecognitionProvider(
             "&algorithmCode=shazam_v2" +
             "&duration=${sig.durationSec}" +
             "&rawdata=${URLEncoder.encode(sig.encoded, StandardCharsets.UTF_8.name())}" +
-            "&times=1&decrypt=1"
+            "&times=2&decrypt=1"
 
         val req = Request.Builder()
             .url("https://interface.music.163.com/api/music/audio/match")
             .post(form.toRequestBody(FORM_MEDIA))
-            .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
+            .header("Accept", "*/*")
+            .header("Accept-Language", "zh-CN,zh-TW;q=0.9,zh;q=0.8")
+            .header("Cache-Control", "no-cache")
+            .header("Pragma", "no-cache")
+            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36")
             .header("Referer", "https://music.163.com")
             .build()
 
@@ -291,10 +301,11 @@ class NeteaseAfpRecognitionProvider(
         val title = song.optString("name", "").trim()
         if (title.isEmpty()) return null
         val id = song.optLong("id", 0L).takeIf { it > 0L }?.toString()
-        val durationMs = song.optLong("duration", 0L)
+        val durationMs = song.optLong("duration", 0L).takeIf { it > 0L } ?: song.optLong("dt", 0L)
         val album = song.optJSONObject("album")?.optString("name", "").orEmpty()
+            .ifBlank { song.optJSONObject("al")?.optString("name", "").orEmpty() }
 
-        val artists = song.optJSONArray("artists")
+        val artists = song.optJSONArray("artists") ?: song.optJSONArray("ar")
         val artistNames = ArrayList<String>()
         if (artists != null) {
             for (i in 0 until artists.length()) {
@@ -463,7 +474,8 @@ class RecognitionOrchestrator(
                         "Recognition",
                         "${provider.name} matched: \"${result.title}\" / \"${result.artist}\"" +
                             " offset=${result.matchOffsetMs}ms rms=${"%.4f".format(request.bundle.rmsEnergy)}" +
-                            " shazamPeaks=${request.bundle.shazam?.peakCount ?: 0}",
+                            " shazamPeaks=${request.bundle.shazam?.peakCount ?: 0}" +
+                            " afpPeaks=${request.bundle.neteaseAfp?.landmarkCount ?: 0}",
                     )
                     if (safeCacheKey != null && cache != null) {
                         cache.putAsync(LyricCacheStore.NS_RECOGNITION, safeCacheKey, result.toJsonString())
@@ -474,7 +486,8 @@ class RecognitionOrchestrator(
                         "Recognition",
                         "${provider.name} miss: dur=${request.bundle.durationMs}ms" +
                             " rms=${"%.4f".format(request.bundle.rmsEnergy)}" +
-                            " shazamPeaks=${request.bundle.shazam?.peakCount ?: 0}",
+                            " shazamPeaks=${request.bundle.shazam?.peakCount ?: 0}" +
+                            " afpPeaks=${request.bundle.neteaseAfp?.landmarkCount ?: 0}",
                     )
                 }
             } catch (t: Throwable) {

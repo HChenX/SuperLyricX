@@ -107,7 +107,7 @@ fun ApiLayout(
 
     val state by ApiReceiverManager.receiverFlow.collectAsState()
     val paused by ApiReceiverManager.pausedFlow.collectAsState()
-    val tuneIcon = remember { MiuixIcons.Symbol.Tune.toImageVector() }
+    val tuneIcon = remember { MiuixIcons.Symbol.Tune.toImageVector(defaultSize = 28.dp) }
 
     val debugEntries = remember(paused) {
         listOf(

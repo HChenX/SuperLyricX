@@ -159,9 +159,9 @@ fun PluginsLayout(
     var selectedDetailPlugin by remember { mutableStateOf<InstalledPluginRecord?>(null) }
     var showRegistryDialog by remember { mutableStateOf(false) }
 
-    val searchIcon = remember { MiuixIcons.Symbol.Search.toImageVector() }
-    val addIcon = remember { MiuixIcons.Symbol.AddCircle.toImageVector() }
-    val moreIcon = remember { MiuixIcons.Symbol.More.toImageVector() }
+    val searchIcon = remember { MiuixIcons.Symbol.Search.toImageVector(defaultSize = 28.dp) }
+    val addIcon = remember { MiuixIcons.Symbol.AddCircle.toImageVector(defaultSize = 28.dp) }
+    val moreIcon = remember { MiuixIcons.Symbol.More.toImageVector(defaultSize = 28.dp) }
 
     val refreshTexts = listOf(
         stringResource(R.string.plugins_refresh_pull),
