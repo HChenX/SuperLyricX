@@ -942,6 +942,7 @@ private fun StorePluginCard(
                     name = item.name,
                     remotePluginId = item.id,
                     remoteIconUrl = item.iconUrl,
+                    remoteCacheVersion = item.sha256,
                     viewModel = viewModel,
                     modifier = Modifier.padding(end = 12.dp),
                 )
@@ -1080,6 +1081,7 @@ private fun PluginRiskConfirmDialog(
                         name = name,
                         remotePluginId = pending.item.id,
                         remoteIconUrl = pending.item.iconUrl,
+                        remoteCacheVersion = pending.item.sha256,
                         viewModel = viewModel,
                         size = 44.dp,
                     )
@@ -1606,12 +1608,13 @@ private fun PluginIconAvatar(
     iconBytes: ByteArray? = null,
     remotePluginId: String = "",
     remoteIconUrl: String = "",
+    remoteCacheVersion: String = "",
     viewModel: PluginViewModel? = null,
     size: androidx.compose.ui.unit.Dp = 40.dp,
 ) {
-    var bitmap by remember(iconFilePath, iconBytes, remoteIconUrl) { mutableStateOf<ImageBitmap?>(null) }
+    var bitmap by remember(iconFilePath, iconBytes, remoteIconUrl, remoteCacheVersion) { mutableStateOf<ImageBitmap?>(null) }
 
-    LaunchedEffect(iconFilePath, iconBytes, remotePluginId, remoteIconUrl) {
+    LaunchedEffect(iconFilePath, iconBytes, remotePluginId, remoteIconUrl, remoteCacheVersion) {
         bitmap = withContext(Dispatchers.IO) {
             runCatching {
                 when {
@@ -1620,7 +1623,7 @@ private fun PluginIconAvatar(
                     iconFilePath.isNotBlank() && File(iconFilePath).isFile ->
                         BitmapFactory.decodeFile(iconFilePath)?.asImageBitmap()
                     remoteIconUrl.isNotBlank() && viewModel != null -> {
-                        val file = viewModel.loadStoreIconFile(remotePluginId, remoteIconUrl)
+                        val file = viewModel.loadStoreIconFile(remotePluginId, remoteIconUrl, remoteCacheVersion)
                         file?.takeIf { it.isFile }?.let { BitmapFactory.decodeFile(it.absolutePath)?.asImageBitmap() }
                     }
                     else -> null
@@ -1629,14 +1632,17 @@ private fun PluginIconAvatar(
         }
     }
 
+    val loaded = bitmap
     Box(
         modifier = modifier
             .size(size)
             .clip(RoundedCornerShape(10.dp))
-            .background(colorScheme.primaryContainer.copy(alpha = 0.55f)),
+            .then(
+                if (loaded == null) Modifier.background(colorScheme.primaryContainer.copy(alpha = 0.55f))
+                else Modifier
+            ),
         contentAlignment = Alignment.Center,
     ) {
-        val loaded = bitmap
         if (loaded != null) {
             Image(
                 bitmap = loaded,

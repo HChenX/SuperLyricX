@@ -431,8 +431,8 @@ class PluginViewModel(
         }
     }
 
-    suspend fun loadStoreIconFile(pluginId: String, iconUrl: String): File? = withContext(Dispatchers.IO) {
-        storeRepo.fetchStoreIconFile(pluginId, iconUrl)
+    suspend fun loadStoreIconFile(pluginId: String, iconUrl: String, cacheVersion: String = ""): File? = withContext(Dispatchers.IO) {
+        storeRepo.fetchStoreIconFile(pluginId, iconUrl, cacheVersion)
     }
 
     private fun missingScopesFor(record: InstalledPluginRecord): List<String> {

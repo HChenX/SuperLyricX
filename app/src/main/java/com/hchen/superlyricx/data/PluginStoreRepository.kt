@@ -71,10 +71,10 @@ class PluginStoreRepository(
     private val prefs = context.getSharedPreferences(STORE_PREFS, Context.MODE_PRIVATE)
     private val iconCacheDir = File(context.cacheDir, "plugin_store_icons").apply { mkdirs() }
 
-    fun fetchStoreIconFile(pluginId: String, iconUrl: String): File? {
+    fun fetchStoreIconFile(pluginId: String, iconUrl: String, cacheVersion: String = ""): File? {
         if (iconUrl.isBlank() || !iconUrl.startsWith("http")) return null
         val safeId = pluginId.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-        val keyHash = iconUrl.hashCode().toUInt().toString(16)
+        val keyHash = "$iconUrl|$cacheVersion".hashCode().toUInt().toString(16)
         val cached = File(iconCacheDir, "${safeId}_$keyHash.img")
         if (cached.isFile && cached.length() in 1..SlxpArchiveValidator.MAX_ICON_BYTES) {
             return cached
