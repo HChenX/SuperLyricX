@@ -227,15 +227,12 @@
     <string name="plugins_priority_moved_toast">Moved to rank #%1$d of %2$d</string>
     <string name="plugins_priority_up">Move Up</string>
     <string name="plugins_priority_down">Move Down</string>
-    <string name="plugins_request_scope">Request LSPosed Scope</string>
     <string name="plugins_scope_requested">LSPosed scope approved. Force-stop and reopen the music app to activate.</string>
     <string name="plugins_scope_failed">Scope request failed: %1$s</string>
     <string name="plugins_settings_section">Plugin Settings</string>
     <string name="plugins_uninstall">Uninstall</string>
     <string name="plugins_uninstall_confirm_title">Uninstall Plugin</string>
     <string name="plugins_uninstall_confirm_body">Remove %1$s and clear its local settings? Unused LSPosed hook scopes will be cleaned up automatically.</string>
-    <string name="plugins_close">Close</string>
-    <string name="plugins_done">Done</string>
     <string name="plugins_last_error">Last Error</string>
     <string name="plugins_any_app">All Music Apps (*)</string>
 </resources>

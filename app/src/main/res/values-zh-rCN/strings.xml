@@ -225,15 +225,12 @@
     <string name="plugins_priority_moved_toast">已调整至第 %1$d 位（共 %2$d 个）</string>
     <string name="plugins_priority_up">上移顺位</string>
     <string name="plugins_priority_down">下移顺位</string>
-    <string name="plugins_request_scope">申请 LSPosed 作用域</string>
     <string name="plugins_scope_requested">作用域申请已通过，请强行停止并重新打开目标音乐软件使其生效。</string>
     <string name="plugins_scope_failed">申请作用域失败：%1$s</string>
     <string name="plugins_settings_section">插件配置</string>
     <string name="plugins_uninstall">卸载</string>
     <string name="plugins_uninstall_confirm_title">卸载插件</string>
     <string name="plugins_uninstall_confirm_body">确定要卸载「%1$s」并清除其本地配置吗？不再使用的 LSPosed 作用域将自动清理。</string>
-    <string name="plugins_close">关闭</string>
-    <string name="plugins_done">完成</string>
     <string name="plugins_last_error">最近错误</string>
     <string name="plugins_any_app">全部音乐应用 (*)</string>
 </resources>
