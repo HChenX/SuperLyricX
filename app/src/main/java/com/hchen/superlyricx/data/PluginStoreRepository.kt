@@ -112,7 +112,7 @@ class PluginStoreRepository(
     fun fetchStoreIndex(): Result<StoreIndexResult> {
         val primaryUrl = getRegistryUrl()
         val urlsToTry = if (primaryUrl == DEFAULT_GITHUB_INDEX_URL) {
-            listOf(DEFAULT_GITHUB_INDEX_URL, JSDELIVR_MIRROR_INDEX_URL)
+            listOf(DEFAULT_GITHUB_INDEX_URL, GITHUB_PAGES_INDEX_URL, JSDELIVR_MIRROR_INDEX_URL)
         } else {
             listOf(primaryUrl)
         }
@@ -236,11 +236,14 @@ class PluginStoreRepository(
     private fun rewriteMirrorUrl(rawIconUrl: String, sourceUrl: String): String {
         if (rawIconUrl.isBlank()) return ""
         val githubPrefix = "https://raw.githubusercontent.com/SuperLyricX-Plugins/submission/main/"
+        if (!rawIconUrl.startsWith(githubPrefix)) return rawIconUrl
+        val relative = rawIconUrl.removePrefix(githubPrefix)
+        val pagesPrefix = "https://superlyricx-plugins.github.io/submission/"
         val jsDelivrPrefix = "https://cdn.jsdelivr.net/gh/SuperLyricX-Plugins/submission@main/"
-        return if (sourceUrl.startsWith(jsDelivrPrefix) && rawIconUrl.startsWith(githubPrefix)) {
-            jsDelivrPrefix + rawIconUrl.removePrefix(githubPrefix)
-        } else {
-            rawIconUrl
+        return when {
+            sourceUrl.startsWith(pagesPrefix) -> pagesPrefix + relative
+            sourceUrl.startsWith(jsDelivrPrefix) -> jsDelivrPrefix + relative
+            else -> rawIconUrl
         }
     }
 
@@ -257,6 +260,8 @@ class PluginStoreRepository(
     companion object {
         const val DEFAULT_GITHUB_INDEX_URL =
             "https://raw.githubusercontent.com/SuperLyricX-Plugins/submission/main/index.json"
+        const val GITHUB_PAGES_INDEX_URL =
+            "https://superlyricx-plugins.github.io/submission/index.json"
         const val JSDELIVR_MIRROR_INDEX_URL =
             "https://cdn.jsdelivr.net/gh/SuperLyricX-Plugins/submission@main/index.json"
 
