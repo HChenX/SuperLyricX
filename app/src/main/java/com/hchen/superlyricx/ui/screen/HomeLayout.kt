@@ -246,7 +246,6 @@ fun HomeLayout(
                                 stringResource(R.string.blacklist_entry_summary_empty)
                             },
                             onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                                 navigator.push(AppRoute.Blacklist)
                             },
                         )

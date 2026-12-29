@@ -61,6 +61,8 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -77,8 +79,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.basic.Checkbox
 import top.yukonga.miuix.kmp.basic.DropdownEntry
 import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Icon
@@ -101,8 +105,6 @@ import top.yukonga.miuix.kmp.glass.rememberGlassSearchBarAlpha
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.More
 import top.yukonga.miuix.kmp.icon.symbol.Search
-import top.yukonga.miuix.kmp.preference.CheckboxLocation
-import top.yukonga.miuix.kmp.preference.CheckboxPreference
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
@@ -196,9 +198,8 @@ fun BlacklistLayout(
         reloadApps(forceRefresh = false, showIndicator = false)
     }
 
-    val onToggleApp: (String, Boolean) -> Unit = remember(viewModel, haptic) {
+    val onToggleApp: (String, Boolean) -> Unit = remember(viewModel) {
         { pkg, checked ->
-            haptic.performHapticFeedback(HapticFeedbackType.Confirm)
             viewModel.setPackageBlacklisted(pkg, checked)
         }
     }
@@ -569,6 +570,7 @@ private fun BlacklistAppRow(
     onToggle: (String, Boolean) -> Unit,
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val cachedIcon = remember(item.packageName) {
         InstalledAppRepository.getCachedIcon(item.packageName)
     }
@@ -582,15 +584,26 @@ private fun BlacklistAppRow(
             }
         }
     }
-    val onCheckedChange: (Boolean) -> Unit = remember(item.packageName, onToggle) {
-        { next -> onToggle(item.packageName, next) }
+    val onRowClick: () -> Unit = remember(item.packageName, checked, onToggle, haptic) {
+        {
+            val next = !checked
+            haptic.performHapticFeedback(
+                if (next) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff,
+            )
+            onToggle(item.packageName, next)
+        }
     }
-    CheckboxPreference(
+    val onCheckboxClick: () -> Unit = remember(item.packageName, checked, onToggle) {
+        {
+            // Miuix Checkbox already performs its own ToggleOn/ToggleOff haptic on click.
+            onToggle(item.packageName, !checked)
+        }
+    }
+    BasicComponent(
         title = item.appName,
         summary = item.packageName,
-        checked = checked,
-        onCheckedChange = onCheckedChange,
-        checkboxLocation = CheckboxLocation.End,
+        onClick = onRowClick,
+        role = Role.Checkbox,
         startAction = {
             Box(
                 modifier = Modifier
@@ -609,6 +622,12 @@ private fun BlacklistAppRow(
                     )
                 }
             }
+        },
+        endActions = {
+            Checkbox(
+                state = ToggleableState(checked),
+                onClick = onCheckboxClick,
+            )
         },
     )
 }
