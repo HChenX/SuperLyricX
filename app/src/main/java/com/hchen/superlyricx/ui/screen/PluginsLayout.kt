@@ -921,8 +921,8 @@ private fun InstalledPluginCard(
             ) {
                 SmallBadge(
                     text = kindLabel(manifest.kind),
-                    bg = colorScheme.secondaryContainer,
-                    fg = colorScheme.onSecondaryContainer,
+                    bg = colorScheme.secondaryVariant,
+                    fg = colorScheme.onSecondaryVariant,
                 )
                 SmallBadge(text = statusText, bg = statusBg, fg = statusFg)
                 if (hasConflict) {
@@ -1024,8 +1024,8 @@ private fun StorePluginCard(
             ) {
                 SmallBadge(
                     text = kindLabel(item.kind),
-                    bg = colorScheme.secondaryContainer,
-                    fg = colorScheme.onSecondaryContainer,
+                    bg = colorScheme.secondaryVariant,
+                    fg = colorScheme.onSecondaryVariant,
                 )
                 val targets = item.targetPackages.takeIf { it.isNotEmpty() }?.joinToString(", ")
                     ?: stringResource(R.string.plugins_any_app)
@@ -1155,7 +1155,7 @@ private fun StoreInstallActionButton(
     }
     Box(
         modifier = buttonModifier
-            .background(if (canInstall) colorScheme.primary else colorScheme.secondaryContainer)
+            .background(if (canInstall) colorScheme.primary else colorScheme.secondaryVariant)
             .clickable(enabled = canInstall, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -1163,7 +1163,7 @@ private fun StoreInstallActionButton(
             text = actionLabel,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
-            color = if (canInstall) colorScheme.onPrimary else colorScheme.onSecondaryContainer,
+            color = if (canInstall) colorScheme.onPrimary else colorScheme.onSurfaceVariantSummary,
             maxLines = 1,
             softWrap = false,
         )
@@ -1421,8 +1421,8 @@ private fun PluginDetailBottomSheet(
                             ) {
                                 SmallBadge(
                                     text = kindLabel(manifest.kind),
-                                    bg = colorScheme.secondaryContainer,
-                                    fg = colorScheme.onSecondaryContainer,
+                                    bg = colorScheme.secondaryVariant,
+                                    fg = colorScheme.onSecondaryVariant,
                                 )
                                 SmallBadge(text = statusText, bg = statusBg, fg = statusFg)
                             }
@@ -1671,14 +1671,14 @@ private fun PluginMetadataFields(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(colorScheme.secondaryContainer)
+                                .background(colorScheme.secondaryVariant)
                                 .padding(horizontal = 8.dp, vertical = 3.dp),
                         ) {
                             Text(
                                 text = perm,
                                 fontSize = 11.sp,
                                 fontFamily = FontFamily.Monospace,
-                                color = colorScheme.onSecondaryContainer,
+                                color = colorScheme.onSecondaryVariant,
                                 maxLines = 1,
                                 softWrap = false,
                             )
@@ -1734,14 +1734,14 @@ private fun TargetAppsSection(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
-                        .background(colorScheme.secondaryContainer)
+                        .background(colorScheme.secondaryVariant)
                         .padding(horizontal = 8.dp, vertical = 4.dp),
                 ) {
                     Text(
                         text = pkg,
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace,
-                        color = colorScheme.onSecondaryContainer,
+                        color = colorScheme.onSecondaryVariant,
                         lineHeight = 15.sp,
                     )
                 }
@@ -2249,8 +2249,8 @@ private fun statusBadgeColors(
 ): Triple<String, Color, Color> = when {
     !record.enabled -> Triple(
         stringResource(R.string.plugins_status_disabled),
-        colorScheme.tertiaryContainer,
-        colorScheme.onTertiaryContainer,
+        colorScheme.secondaryVariant,
+        colorScheme.onSurfaceVariantSummary,
     )
     runtimeState?.status == PluginRuntimeStatus.FAULTED -> Triple(
         stringResource(R.string.plugins_status_faulted),
@@ -2264,8 +2264,8 @@ private fun statusBadgeColors(
     )
     else -> Triple(
         stringResource(R.string.plugins_status_loaded),
-        colorScheme.primaryContainer,
-        colorScheme.onPrimaryContainer,
+        colorScheme.tertiaryContainer,
+        colorScheme.onTertiaryContainer,
     )
 }
 

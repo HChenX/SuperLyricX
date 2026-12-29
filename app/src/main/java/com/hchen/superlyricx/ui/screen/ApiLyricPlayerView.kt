@@ -323,12 +323,12 @@ internal fun ApiLyricPlayerView(
 
                                         val stripBgColor = when {
                                             isWordSinging -> colorScheme.primaryContainer
-                                            isWordSung -> colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                                            isWordSung -> colorScheme.secondaryVariant.copy(alpha = 0.65f)
                                             else -> Color.Transparent
                                         }
                                         val stripTextColor = when {
                                             isWordSinging -> colorScheme.onPrimaryContainer
-                                            isWordSung -> colorScheme.onSecondaryContainer
+                                            isWordSung -> colorScheme.onSecondaryVariant
                                             else -> colorScheme.onSurfaceVariantSummary.copy(alpha = 0.7f)
                                         }
 

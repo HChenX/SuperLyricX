@@ -10,7 +10,7 @@ foundationAndroid = "1.13.1"
 activityCompose = "1.13.1"
 lifecycleViewmodelKtx = "2.11.1"
 # Miuix
-miuixAndroid = "0.9.5-rc06"
+miuixAndroid = "0.9.5-rc07"
 # Xposed
 api = "102.0.0"
 service = "102.0.0"

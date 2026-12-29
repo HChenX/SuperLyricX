@@ -561,16 +561,16 @@ private fun StatusRow(
         Spacer(Modifier.width(12.dp))
         val badgeBg = when (resolvedTone) {
             StatusBadgeTone.WARN -> colorScheme.errorContainer
-            StatusBadgeTone.AMBER -> colorScheme.tertiaryContainer
+            StatusBadgeTone.AMBER -> colorScheme.secondaryVariant
             StatusBadgeTone.SUCCESS -> colorScheme.primaryContainer
-            StatusBadgeTone.PRIMARY -> colorScheme.secondaryContainer
+            StatusBadgeTone.PRIMARY -> colorScheme.tertiaryContainer
             StatusBadgeTone.PLAIN -> Color.Transparent
         }
         val textColor = when (resolvedTone) {
             StatusBadgeTone.WARN -> colorScheme.error
-            StatusBadgeTone.AMBER -> colorScheme.onTertiaryContainer
+            StatusBadgeTone.AMBER -> colorScheme.onSecondaryVariant
             StatusBadgeTone.SUCCESS -> colorScheme.onPrimaryContainer
-            StatusBadgeTone.PRIMARY -> colorScheme.primary
+            StatusBadgeTone.PRIMARY -> colorScheme.onTertiaryContainer
             StatusBadgeTone.PLAIN -> colorScheme.onSurface
         }
         Box(

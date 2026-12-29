@@ -99,8 +99,8 @@ import top.yukonga.miuix.kmp.glass.GlassNavigationBar
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.Desktop
 import top.yukonga.miuix.kmp.icon.symbol.GridView
-import top.yukonga.miuix.kmp.icon.symbol.HorizontalSplit
 import top.yukonga.miuix.kmp.icon.symbol.Info
 import top.yukonga.miuix.kmp.icon.symbol.Music1
 import top.yukonga.miuix.kmp.nav.core.NavCornerClipMode
@@ -438,7 +438,8 @@ class MainActivity : ComponentActivity() {
 
     private val navigationItems by lazy {
         listOf(
-            NavigationItemData(UIConstants.HOME_PAGE_INDEX, R.string.home, MiuixIcons.Symbol.HorizontalSplit.toImageVector()),
+            // Miuix 0.9.5-rc07 outline Home (house) symbol (normalized to Home in later snapshots).
+            NavigationItemData(UIConstants.HOME_PAGE_INDEX, R.string.home, MiuixIcons.Symbol.Desktop.toImageVector()),
             NavigationItemData(UIConstants.PLUGINS_PAGE_INDEX, R.string.plugins, MiuixIcons.Symbol.GridView.toImageVector()),
             NavigationItemData(UIConstants.API_PAGE_INDEX, R.string.api, MiuixIcons.Symbol.Music1.toImageVector()),
             NavigationItemData(UIConstants.ABOUT_PAGE_INDEX, R.string.about, MiuixIcons.Symbol.Info.toImageVector()),

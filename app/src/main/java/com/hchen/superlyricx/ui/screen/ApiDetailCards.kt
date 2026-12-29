@@ -98,7 +98,7 @@ internal fun ApiPanelPeekHeader(
                     modifier = Modifier.weight(1f),
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
-                    color = colorScheme.onSecondaryContainer,
+                    color = colorScheme.onSurface,
                 )
                 Spacer(Modifier.width(8.dp))
                 val (statusText, statusBg, statusFg) = when {
@@ -123,7 +123,7 @@ internal fun ApiPanelPeekHeader(
                 text = stringResource(R.string.api_source_format, state.source ?: stringResource(R.string.api_source_none)),
                 modifier = Modifier.fillMaxWidth(),
                 fontSize = 12.sp,
-                color = colorScheme.onSecondaryContainer,
+                color = colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -163,7 +163,7 @@ internal fun ApiMonitorSummaryCard(
             Text(stringResource(R.string.api_monitor_title), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = colorScheme.primary)
             Spacer(Modifier.height(8.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(stringResource(R.string.api_system_service_status), fontSize = 13.sp, color = colorScheme.onSecondaryContainer)
+                Text(stringResource(R.string.api_system_service_status), fontSize = 13.sp, color = colorScheme.onSurface)
                 Text(
                     text = when {
                         !available -> stringResource(R.string.api_status_unavailable)
@@ -178,12 +178,12 @@ internal fun ApiMonitorSummaryCard(
             }
             Spacer(Modifier.height(6.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(stringResource(R.string.api_latest_event_type), fontSize = 13.sp, color = colorScheme.onSecondaryContainer)
+                Text(stringResource(R.string.api_latest_event_type), fontSize = 13.sp, color = colorScheme.onSurface)
                 Text(state.eventType ?: stringResource(R.string.api_none), fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = colorScheme.onBackgroundVariant)
             }
             Spacer(Modifier.height(6.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(stringResource(R.string.api_update_timestamp), fontSize = 13.sp, color = colorScheme.onSecondaryContainer)
+                Text(stringResource(R.string.api_update_timestamp), fontSize = 13.sp, color = colorScheme.onSurface)
                 Text(state.receiveTime ?: "--:--:--.---", fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = colorScheme.onBackgroundVariant)
             }
         }
@@ -211,7 +211,7 @@ internal fun ApiMediaMetadataCard(
                 text = lyric?.title?.takeIf { it.isNotEmpty() } ?: stringResource(R.string.unknown_title),
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Bold,
-                color = colorScheme.onSecondaryContainer,
+                color = colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -293,7 +293,7 @@ internal fun ApiCurrentLineCard(
             } else {
                 stringResource(R.string.api_no_main_lyric)
             }
-            Text(lineText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colorScheme.onSecondaryContainer)
+            Text(lineText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colorScheme.onSurface)
 
             val transText = currentLine?.translation
             if (!transText.isNullOrEmpty()) {
@@ -357,7 +357,7 @@ internal fun ApiCurrentLineCard(
                                 .background(colorScheme.tertiaryContainer.copy(alpha = 0.6f))
                                 .padding(horizontal = 6.dp, vertical = 3.dp),
                         ) {
-                            Text(word.text, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = colorScheme.onSecondaryContainer)
+                            Text(word.text, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = colorScheme.onSurface)
                             Text("${durationMs}ms", fontSize = 9.sp, fontFamily = FontFamily.Monospace, color = colorScheme.onBackgroundVariant)
                         }
                     }
