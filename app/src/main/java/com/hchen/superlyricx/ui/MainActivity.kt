@@ -438,7 +438,7 @@ class MainActivity : ComponentActivity() {
 
     private val navigationItems by lazy {
         listOf(
-            // Miuix 0.9.5-rc07 outline Home (house) symbol (normalized to Home in later snapshots).
+            // Miuix 0.9.5-rc06 outline Home (house) symbol (normalized to Home in later snapshots).
             NavigationItemData(UIConstants.HOME_PAGE_INDEX, R.string.home, MiuixIcons.Symbol.Desktop.toImageVector()),
             NavigationItemData(UIConstants.PLUGINS_PAGE_INDEX, R.string.plugins, MiuixIcons.Symbol.GridView.toImageVector()),
             NavigationItemData(UIConstants.API_PAGE_INDEX, R.string.api, MiuixIcons.Symbol.Music1.toImageVector()),
