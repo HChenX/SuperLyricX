@@ -145,6 +145,19 @@ class PluginHostService : Service() {
                     true
                 }
 
+                HostServiceTx.DISPATCH_APP_HOOK_MESSAGE -> {
+                    val pluginId = data.readString().orEmpty()
+                    val pkg = data.readString().orEmpty()
+                    val action = data.readString().orEmpty()
+                    val payload = data.readString().orEmpty()
+                    val callbackBinder = data.readStrongBinder()
+                    if (callbackBinder != null) latestCoreCallback = callbackBinder
+                    val accepted = dispatchAppHookMessageAsync(pluginId, pkg, action, payload)
+                    reply?.writeNoException()
+                    reply?.writeInt(if (accepted) 1 else 0)
+                    true
+                }
+
                 else -> super.onTransact(code, data, reply, flags)
             }
         }
@@ -355,6 +368,31 @@ class PluginHostService : Service() {
                 }
             }
         }
+    }
+
+    private fun dispatchAppHookMessageAsync(
+        pluginId: String,
+        packageName: String,
+        action: String,
+        payload: String,
+    ): Boolean {
+        if (pluginId.isBlank() || action.isBlank()) return false
+        if (circuitBreaker.isTripped(pluginId)) return false
+        val entry = loadedResolvers.firstOrNull {
+            it.record.manifest.id == pluginId &&
+                it.record.manifest.supportsAppHook &&
+                it.record.manifest.supportsResolver &&
+                it.record.manifest.matchesPackage(packageName)
+        } ?: return false
+        resolveExecutor.execute {
+            try {
+                entry.instance.onAppHookMessage(packageName, action, payload)
+            } catch (t: Throwable) {
+                circuitBreaker.recordFailure(pluginId, t)
+                Log.w(TAG, "HYBRID plugin $pluginId threw in onAppHookMessage($action)", t)
+            }
+        }
+        return true
     }
 
     private fun resolveHostVersionCode(): Int = runCatching {

@@ -397,6 +397,21 @@ class PluginCoordinator(
                     true
                 }
 
+                AppBridgeTx.SEND_TO_RESOLVER -> {
+                    val pluginId = data.readString().orEmpty()
+                    val pkg = data.readString().orEmpty()
+                    val action = data.readString().orEmpty()
+                    val payload = data.readString().orEmpty()
+                    val ok = action.isNotBlank() &&
+                        payload.length <= PluginIpcProtocol.MAX_IPC_JSON_BYTES &&
+                        isAuthorizedHybridCaller(callingUid, pluginId, pkg) &&
+                        !isNativePublisher(pkg) &&
+                        dispatchAppHookMessageToResolver(pluginId, pkg, action, payload)
+                    reply?.writeNoException()
+                    reply?.writeInt(if (ok) 1 else 0)
+                    true
+                }
+
                 else -> super.onTransact(code, data, reply, flags)
             }
         }
@@ -549,6 +564,35 @@ class PluginCoordinator(
         }
     }
 
+    private fun dispatchAppHookMessageToResolver(
+        pluginId: String,
+        packageName: String,
+        action: String,
+        payload: String,
+    ): Boolean {
+        val binder = ensureHostBound(waitMs = 2_000L) ?: return false
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        return try {
+            data.writeString(pluginId)
+            data.writeString(packageName)
+            data.writeString(action)
+            data.writeString(payload)
+            data.writeStrongBinder(coreCallbackBinder)
+            if (!binder.transact(HostServiceTx.DISPATCH_APP_HOOK_MESSAGE, data, reply, 0)) {
+                return false
+            }
+            reply.readException()
+            reply.readInt() == 1
+        } catch (t: Throwable) {
+            SlxLog.w(TAG, "PluginHostService DISPATCH_APP_HOOK_MESSAGE failed for $pluginId", t)
+            false
+        } finally {
+            data.recycle()
+            reply.recycle()
+        }
+    }
+
     fun getRuntimeStatesJson(): String {
         val binder = hostBinderRef.get()
         if (binder == null || !binder.isBinderAlive) return "[]"
@@ -654,6 +698,12 @@ class PluginCoordinator(
         val ctx = context ?: return false
         val pkgs = runCatching { ctx.packageManager.getPackagesForUid(callingUid) }.getOrNull() ?: return false
         return pkgs.contains(packageName)
+    }
+
+    private fun isAuthorizedHybridCaller(callingUid: Int, pluginId: String, packageName: String): Boolean {
+        val rec = recordsById[pluginId] ?: return false
+        if (!rec.manifest.supportsResolver) return false
+        return isAuthorizedAppHookCaller(callingUid, pluginId, packageName)
     }
 
     private fun isUserUnlocked(ctx: Context): Boolean = runCatching {

@@ -73,6 +73,17 @@ interface LyricResolverPlugin {
     fun resolve(context: TrackResolveContext): ResolveResult
 
     fun onPlaybackStateChanged(snapshot: TrackSnapshot) {}
+
+    /**
+     * Receives an authenticated message sent by this same `HYBRID` plugin's [AppHookPlugin]
+     * via [AppPluginBridge.sendToResolver], executed on a worker thread inside SuperLyricX's
+     * isolated `:plugin` process.
+     */
+    fun onAppHookMessage(
+        packageName: String,
+        action: String,
+        payload: String,
+    ) {}
 }
 
 /**

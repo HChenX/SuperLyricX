@@ -410,5 +410,30 @@ object AppHookPluginLoader {
                 reply.recycle()
             }
         }
+
+        override fun sendToResolver(
+            packageName: String,
+            action: String,
+            payload: String,
+        ): Boolean {
+            if (action.isBlank() || payload.length > PluginIpcProtocol.MAX_IPC_JSON_BYTES) return false
+            val b = getBridgeBinder() ?: return false
+            val data = Parcel.obtain()
+            val reply = Parcel.obtain()
+            return try {
+                data.writeString(pluginId)
+                data.writeString(packageName)
+                data.writeString(action)
+                data.writeString(payload)
+                if (!b.transact(AppBridgeTx.SEND_TO_RESOLVER, data, reply, 0)) return false
+                reply.readException()
+                reply.readInt() == 1
+            } catch (_: Throwable) {
+                false
+            } finally {
+                data.recycle()
+                reply.recycle()
+            }
+        }
     }
 }

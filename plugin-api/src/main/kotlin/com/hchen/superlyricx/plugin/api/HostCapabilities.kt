@@ -250,4 +250,17 @@ interface AppPluginBridge : CoreEngineFacade {
         timeoutMs: Long = 3_500L,
         timeoutPolicy: TimeoutPolicy = TimeoutPolicy.FALLBACK_TO_CORE,
     ): Boolean
+
+    /**
+     * Forwards a structured message from this `HYBRID` plugin's [AppHookPlugin] (running inside
+     * the target music app) to its companion [LyricResolverPlugin] running inside SuperLyricX's
+     * isolated `:plugin` process, mediated and authenticated by `system_server`.
+     *
+     * Only permitted for `HYBRID` plugins and strictly routed to the same `pluginId`.
+     */
+    fun sendToResolver(
+        packageName: String,
+        action: String,
+        payload: String = "",
+    ): Boolean
 }

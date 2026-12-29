@@ -44,6 +44,7 @@ object PluginIpcProtocol {
         const val RESOLVE_TRACK = 3
         const val NOTIFY_PLAYBACK = 4
         const val GET_RUNTIME_STATES = 5
+        const val DISPATCH_APP_HOOK_MESSAGE = 6
     }
 
     /** Callback transactions from `:plugin` back to `system_server` `PluginCoordinator`. */
@@ -67,5 +68,6 @@ object PluginIpcProtocol {
         const val HOLD_TRACK = 7
         const val RELEASE_TO_CORE = 8
         const val SET_AUTO_HOLD_POLICY = 9
+        const val SEND_TO_RESOLVER = 10
     }
 }
