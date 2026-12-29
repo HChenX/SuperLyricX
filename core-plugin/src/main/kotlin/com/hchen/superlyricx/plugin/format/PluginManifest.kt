@@ -218,6 +218,7 @@ data class InstalledPluginRecord(
     val sourceUrl: String = "",
     val localFilePath: String = "",
     val remoteFileName: String = "",
+    val iconFilePath: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("manifest", manifest.toJson())
@@ -228,6 +229,7 @@ data class InstalledPluginRecord(
         if (sourceUrl.isNotEmpty()) put("sourceUrl", sourceUrl)
         if (localFilePath.isNotEmpty()) put("localFilePath", localFilePath)
         if (remoteFileName.isNotEmpty()) put("remoteFileName", remoteFileName)
+        if (iconFilePath.isNotEmpty()) put("iconFilePath", iconFilePath)
     }
 
     companion object {
@@ -247,6 +249,7 @@ data class InstalledPluginRecord(
                 sourceUrl = obj.optString("sourceUrl", ""),
                 localFilePath = obj.optString("localFilePath", ""),
                 remoteFileName = obj.optString("remoteFileName", ""),
+                iconFilePath = obj.optString("iconFilePath", ""),
             )
         }.getOrNull()
 

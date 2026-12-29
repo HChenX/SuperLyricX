@@ -51,7 +51,11 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.luckypray.dexkit.DexKitBridge
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.IOException
+import java.util.Properties
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -238,7 +242,8 @@ object KernelPluginLyricParser : PluginLyricParser {
  */
 class LazyDexKitProvider(
     private val pluginId: String,
-    private val cachePrefsSupplier: () -> SharedPreferences?,
+    private val cachePrefsSupplier: () -> SharedPreferences? = { null },
+    private val cacheDir: File? = null,
 ) : PluginDexKitProvider {
 
     override fun isAvailable(): Boolean = ensureLoaded()
@@ -251,6 +256,14 @@ class LazyDexKitProvider(
     }
 
     override fun cacheFor(packageName: String, versionCode: Long): PluginDexCache {
+        if (cacheDir != null) {
+            return FilePluginDexCache(
+                cacheDir = cacheDir,
+                pluginId = pluginId,
+                packageName = packageName,
+                versionCode = versionCode,
+            )
+        }
         return PrefsPluginDexCache(
             prefsSupplier = cachePrefsSupplier,
             prefix = "dex_${pluginId}_${packageName}_${versionCode}_",
@@ -321,6 +334,90 @@ private class PrefsPluginDexCache(
             if (k.startsWith(namespacePrefix)) editor.remove(k)
         }
         editor.apply()
+    }
+}
+
+/**
+ * File-backed [PluginDexCache] used inside target app processes where Xposed remote preferences
+ * are read-only and `Context` may not be initialized yet during `handlePackageReady`.
+ * Automatically clears cached entries whenever `versionCode` changes.
+ */
+class FilePluginDexCache(
+    private val cacheDir: File,
+    pluginId: String,
+    packageName: String,
+    private val versionCode: Long,
+) : PluginDexCache {
+    private val lock = Any()
+    private val safeName = "${pluginId}_${packageName}".replace(Regex("[^a-zA-Z0-9._-]"), "_")
+    private val storeFile = File(cacheDir, "dexcache_$safeName.properties")
+
+    private fun loadLocked(): Properties {
+        val props = Properties()
+        if (storeFile.isFile) {
+            try {
+                FileInputStream(storeFile).use { props.load(it) }
+            } catch (_: Throwable) {
+            }
+        }
+        val storedVersion = props.getProperty(KEY_VERSION)?.toLongOrNull()
+        if (storedVersion != versionCode) {
+            props.clear()
+            props.setProperty(KEY_VERSION, versionCode.toString())
+        }
+        return props
+    }
+
+    private fun saveLocked(props: Properties) {
+        try {
+            if (!cacheDir.isDirectory) cacheDir.mkdirs()
+            val tmp = File(cacheDir, "${storeFile.name}.tmp")
+            FileOutputStream(tmp).use { props.store(it, "SuperLyricX DexKit cache") }
+            if (!tmp.renameTo(storeFile)) {
+                tmp.copyTo(storeFile, overwrite = true)
+                tmp.delete()
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    override fun getString(key: String): String? = synchronized(lock) {
+        if (key == KEY_VERSION) return null
+        loadLocked().getProperty(KEY_ENTRY_PREFIX + key)
+    }
+
+    override fun putString(key: String, value: String) {
+        if (key == KEY_VERSION) return
+        synchronized(lock) {
+            val props = loadLocked()
+            props.setProperty(KEY_VERSION, versionCode.toString())
+            props.setProperty(KEY_ENTRY_PREFIX + key, value)
+            saveLocked(props)
+        }
+    }
+
+    override fun remove(key: String) {
+        if (key == KEY_VERSION) return
+        synchronized(lock) {
+            val props = loadLocked()
+            if (props.remove(KEY_ENTRY_PREFIX + key) != null) {
+                saveLocked(props)
+            }
+        }
+    }
+
+    override fun clear() {
+        synchronized(lock) {
+            try {
+                if (storeFile.isFile) storeFile.delete()
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    companion object {
+        private const val KEY_VERSION = "__version__"
+        private const val KEY_ENTRY_PREFIX = "k."
     }
 }
 

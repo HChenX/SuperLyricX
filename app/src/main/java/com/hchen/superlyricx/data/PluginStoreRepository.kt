@@ -24,6 +24,7 @@ package com.hchen.superlyricx.data
 import android.content.Context
 import androidx.core.content.edit
 import com.hchen.superlyricx.network.http.HttpClients
+import com.hchen.superlyricx.network.http.readBytesBounded
 import com.hchen.superlyricx.network.http.readTextBounded
 import com.hchen.superlyricx.plugin.format.PluginKind
 import com.hchen.superlyricx.plugin.format.SlxpArchiveValidator
@@ -51,6 +52,7 @@ data class StorePluginItem(
     val sizeBytes: Long,
     val permissions: List<String>,
     val updatedAt: String,
+    val iconUrl: String = "",
 )
 
 data class StoreIndexResult(
@@ -67,6 +69,35 @@ class PluginStoreRepository(
     private val context: Context,
 ) {
     private val prefs = context.getSharedPreferences(STORE_PREFS, Context.MODE_PRIVATE)
+    private val iconCacheDir = File(context.cacheDir, "plugin_store_icons").apply { mkdirs() }
+
+    fun fetchStoreIconFile(pluginId: String, iconUrl: String): File? {
+        if (iconUrl.isBlank() || !iconUrl.startsWith("http")) return null
+        val safeId = pluginId.replace(Regex("[^a-zA-Z0-9._-]"), "_")
+        val keyHash = iconUrl.hashCode().toUInt().toString(16)
+        val cached = File(iconCacheDir, "${safeId}_$keyHash.img")
+        if (cached.isFile && cached.length() in 1..SlxpArchiveValidator.MAX_ICON_BYTES) {
+            return cached
+        }
+        return runCatching {
+            val request = Request.Builder()
+                .url(iconUrl)
+                .header("User-Agent", "SuperLyricX-PluginStore")
+                .build()
+            HttpClients.standard.newCall(request).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching null
+                val bytes = resp.body.readBytesBounded(SlxpArchiveValidator.MAX_ICON_BYTES)
+                if (bytes.isEmpty()) return@runCatching null
+                val tmp = File(iconCacheDir, "${cached.name}.tmp")
+                tmp.writeBytes(bytes)
+                if (!tmp.renameTo(cached)) {
+                    tmp.copyTo(cached, overwrite = true)
+                    tmp.delete()
+                }
+                cached
+            }
+        }.getOrNull()
+    }
 
     fun getRegistryUrl(): String =
         prefs.getString(KEY_REGISTRY_URL, DEFAULT_GITHUB_INDEX_URL)
@@ -190,6 +221,7 @@ class PluginStoreRepository(
                         sizeBytes = o.optLong("sizeBytes", 0L),
                         permissions = readStringList(o.optJSONArray("permissions")),
                         updatedAt = o.optString("updatedAt", ""),
+                        iconUrl = rewriteMirrorUrl(o.optString("iconUrl", "").trim(), sourceUrl),
                     )
                 )
             }
@@ -199,6 +231,17 @@ class PluginStoreRepository(
             plugins = items,
             sourceUrl = sourceUrl,
         )
+    }
+
+    private fun rewriteMirrorUrl(rawIconUrl: String, sourceUrl: String): String {
+        if (rawIconUrl.isBlank()) return ""
+        val githubPrefix = "https://raw.githubusercontent.com/SuperLyricX-Plugins/submission/main/"
+        val jsDelivrPrefix = "https://cdn.jsdelivr.net/gh/SuperLyricX-Plugins/submission@main/"
+        return if (sourceUrl.startsWith(jsDelivrPrefix) && rawIconUrl.startsWith(githubPrefix)) {
+            jsDelivrPrefix + rawIconUrl.removePrefix(githubPrefix)
+        } else {
+            rawIconUrl
+        }
     }
 
     private fun readStringList(arr: JSONArray?): List<String> {

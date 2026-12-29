@@ -185,6 +185,10 @@ class UniversalLyricEngine @JvmOverloads constructor(
         }
     }
 
+    private fun isSupersededByPlugin(trackEpoch: Long): Boolean = synchronized(pluginArbitrationLock) {
+        activePluginOwnerId != null || activePluginHoldEpoch == trackEpoch
+    }
+
     fun currentTrackSnapshot(): TrackSnapshot? {
         val pkg = activePackage
         if (pkg.isBlank()) return null
@@ -757,14 +761,14 @@ class UniversalLyricEngine @JvmOverloads constructor(
             )
 
             executor.execute {
-                if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg)) return@execute
+                if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg) || isSupersededByPlugin(trackEpoch)) return@execute
                 val outcome = try {
-                    lyricFetcher.fetch(cleaned.identity) { trackEpochSeq.get() != trackEpoch }
+                    lyricFetcher.fetch(cleaned.identity) { trackEpochSeq.get() != trackEpoch || isSupersededByPlugin(trackEpoch) }
                 } catch (t: Throwable) {
                     SlxLog.e(SlxLog.DIAG_TAG, "Unexpected error during lyric fetch for \"${cleaned.title}\"", t)
                     LyricOutcome.TransientFailure(t)
                 }
-                if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg)) {
+                if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg) || isSupersededByPlugin(trackEpoch)) {
                     SlxLog.d(SlxLog.DIAG_TAG, "Discarding stale fetch outcome for \"${cleaned.title}\" (trackEpoch=$trackEpoch)")
                     return@execute
                 }
@@ -895,7 +899,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
         )
 
         audioExecutor.execute {
-            if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg) || !callback.isPlaying(pkg)) return@execute
+            if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg) || !callback.isPlaying(pkg) || isSupersededByPlugin(trackEpoch)) return@execute
             val captureEpoch = captureEpochSeq.incrementAndGet()
             val uid = callback.uidForPackage(pkg)
             val source = audioSourceFactory(uid)
@@ -963,7 +967,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
                 }
             }
 
-            if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg)) return@execute
+            if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg) || isSupersededByPlugin(trackEpoch)) return@execute
             val rec = matched
             if (rec == null) {
                 // Keep any existing high-scoring result; if recognition missed and we have not yet
@@ -1039,9 +1043,9 @@ class UniversalLyricEngine @JvmOverloads constructor(
                 else -> EngineLyricSource.METADATA_ONLINE
             }
 
-            when (val outcome = lyricFetcher.fetch(recognizedIdentity) { trackEpochSeq.get() != trackEpoch }) {
+            when (val outcome = lyricFetcher.fetch(recognizedIdentity) { trackEpochSeq.get() != trackEpoch || isSupersededByPlugin(trackEpoch) }) {
                 is LyricOutcome.Success -> {
-                    if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg)) return@execute
+                    if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg) || isSupersededByPlugin(trackEpoch)) return@execute
                     // If recognition didn't supply matchOffsetMs, try lightweight vocal-band envelope fallback
                     val pcm = matchedPcm
                     if (settings.offsetCalibrationEnabled && rec.matchOffsetMs == null && pcm != null) {
@@ -1083,7 +1087,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
                 }
 
                 is LyricOutcome.NoLyrics -> {
-                    if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg)) return@execute
+                    if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg) || isSupersededByPlugin(trackEpoch)) return@execute
                     val pure = PureMusicDoc.create(
                         title = rec.title,
                         artist = rec.artist,
@@ -1108,7 +1112,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
                 }
 
                 is LyricOutcome.TransientFailure, is LyricOutcome.Unsupported -> {
-                    if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg)) return@execute
+                    if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg) || isSupersededByPlugin(trackEpoch)) return@execute
                     publishStatus(
                         currentStatus.copy(
                             resolutionState = if (existingDoc != null) EngineResolutionState.MATCHED else EngineResolutionState.TRANSIENT_FAILURE,
@@ -1125,14 +1129,14 @@ class UniversalLyricEngine @JvmOverloads constructor(
     private fun fallbackToMetadataFetch(trackEpoch: Long, cleaned: CleanedMetadata) {
         val pkg = cleaned.packageName
         executor.execute {
-            if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg)) return@execute
+            if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg) || isSupersededByPlugin(trackEpoch)) return@execute
             val outcome = try {
-                lyricFetcher.fetch(cleaned.identity) { trackEpochSeq.get() != trackEpoch }
+                lyricFetcher.fetch(cleaned.identity) { trackEpochSeq.get() != trackEpoch || isSupersededByPlugin(trackEpoch) }
             } catch (t: Throwable) {
                 SlxLog.e(SlxLog.DIAG_TAG, "Unexpected error during metadata fallback for \"${cleaned.title}\"", t)
                 LyricOutcome.TransientFailure(t)
             }
-            if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg)) return@execute
+            if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg) || isSupersededByPlugin(trackEpoch)) return@execute
             when (outcome) {
                 is LyricOutcome.Success -> {
                     lastMatchedIdentity = cleaned.identity

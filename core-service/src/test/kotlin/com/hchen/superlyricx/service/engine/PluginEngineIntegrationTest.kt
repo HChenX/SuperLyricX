@@ -265,6 +265,86 @@ class PluginEngineIntegrationTest {
         assertEquals("Core lyric line", (result as CoreFetchResult.Success).doc.lines[0].text)
     }
 
+    @Test
+    fun slowBuiltInOnlineFetchCannotOverwriteConcurrentAppHookSubmission() {
+        val fetchStarted = java.util.concurrent.CountDownLatch(1)
+        val allowFetchFinish = java.util.concurrent.CountDownLatch(1)
+        val fetchFinished = java.util.concurrent.CountDownLatch(1)
+        val slowOnline = object : OnlineLyricProvider {
+            override val name: String = "SlowOnline"
+            override val catalog: LyricCatalog = LyricCatalog.QQ
+            override fun fetch(identity: TrackIdentity, cache: LyricCacheStore?): LyricOutcome {
+                fetchStarted.countDown()
+                allowFetchFinish.await(2, TimeUnit.SECONDS)
+                return LyricOutcome.Success(coreDoc("Stale Online Lyric"))
+            }
+        }
+        val resolved = java.util.Collections.synchronizedList(ArrayList<Pair<LyricDoc, EngineLyricSource>>())
+        val bgExecutor = Executors.newSingleThreadExecutor()
+        try {
+            val engine = UniversalLyricEngine(
+                lyricFetcher = MultiSourceLyricFetcher(listOf(slowOnline), null),
+                recognitionOrchestrator = RecognitionOrchestrator(),
+                audioSourceFactory = { null },
+                settingsProvider = { EngineSettings(privilegedCaptureEnabled = false, offsetCalibrationEnabled = false) },
+                callback = object : UniversalLyricEngine.Callback {
+                    override fun isNativePublisher(packageName: String) = false
+                    override fun currentPlaybackPositionMs(packageName: String) = 0L
+                    override fun isPlaying(packageName: String) = true
+                    override fun uidForPackage(packageName: String) = 10001
+                    override fun onEngineLyricResolved(
+                        packageName: String,
+                        doc: LyricDoc,
+                        offsetMs: Long,
+                        source: EngineLyricSource,
+                    ) {
+                        resolved.add(doc to source)
+                    }
+                    override fun onEngineOffsetCalibrated(packageName: String, offsetMs: Long) = Unit
+                    override fun onStatusUpdated(snapshot: EngineStatusSnapshot) = Unit
+                },
+                executor = bgExecutor,
+                audioExecutor = DirectExecutor(),
+                pluginGateway = null,
+            )
+
+            engine.onMediaSnapshot(
+                MediaSnapshot(
+                    packageName = "cn.wenyu.bodian",
+                    title = "Bodian Song",
+                    artist = "Bodian Artist",
+                    durationMs = 180_000L,
+                    timestampMs = 1_000L,
+                )
+            )
+            assertTrue(fetchStarted.await(2, TimeUnit.SECONDS))
+
+            // APP_HOOK submits local cache lyrics while built-in online fetch is in flight
+            assertTrue(
+                engine.onPluginSubmittedLyric(
+                    packageName = "cn.wenyu.bodian",
+                    pluginId = "com.hchen.slx.bodian",
+                    pluginName = "Bodian",
+                    priority = 10,
+                    doc = pluginDoc("Bodian Song"),
+                    options = SubmitOptions(sourceLabel = "Bodian LRCX"),
+                )
+            )
+
+            // Let slow online fetch complete — it MUST be discarded
+            allowFetchFinish.countDown()
+            bgExecutor.execute { fetchFinished.countDown() }
+            assertTrue(fetchFinished.await(2, TimeUnit.SECONDS))
+
+            assertEquals(1, resolved.size)
+            assertEquals(EngineLyricSource.PLUGIN, resolved[0].second)
+            assertEquals("Apple TTML word line", resolved[0].first.lines[0].text)
+            assertEquals("com.hchen.slx.bodian", engine.currentStatus().pluginId)
+        } finally {
+            bgExecutor.shutdownNow()
+        }
+    }
+
     private fun buildEngine(
         online: CountingOnlineProvider,
         gateway: PluginDispatchGateway?,

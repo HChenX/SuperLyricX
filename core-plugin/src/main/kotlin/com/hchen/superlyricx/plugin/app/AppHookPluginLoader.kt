@@ -55,6 +55,7 @@ import com.hchen.superlyricx.plugin.ipc.PluginIpcProtocol
 import com.hchen.superlyricx.plugin.ipc.PluginIpcProtocol.AppBridgeTx
 import com.hchen.superlyricx.plugin.loader.SlxpClassLoaderFactory
 import io.github.libxposed.api.XposedInterface
+import java.io.File
 import java.io.FileInputStream
 import java.io.InputStream
 
@@ -119,7 +120,10 @@ object AppHookPluginLoader {
                 val instance = clazz.getDeclaredConstructor().newInstance() as AppHookPlugin
                 val config = PrefsPluginConfig(id, configPrefsSupplier, writable = false)
                 val logger = AndroidPluginLogger(id, logSink)
-                val dexKit = LazyDexKitProvider(id) { null }
+                val dexCacheDir = applicationInfo.dataDir
+                    ?.takeIf { it.isNotBlank() }
+                    ?.let { File(it, "cache/slx_dexcache") }
+                val dexKit = LazyDexKitProvider(id, cacheDir = dexCacheDir)
                 val bridge = AppPluginBridgeClient(id)
                 val ctx = LoadedAppHookContext(
                     pluginId = id,

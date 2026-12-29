@@ -21,6 +21,7 @@
 
 package com.hchen.superlyricx.plugin
 
+import com.hchen.superlyricx.plugin.bridge.FilePluginDexCache
 import com.hchen.superlyricx.plugin.fault.PluginCircuitBreaker
 import com.hchen.superlyricx.plugin.fault.PluginRuntimeStatus
 import com.hchen.superlyricx.plugin.format.InstalledPluginRecord
@@ -262,6 +263,79 @@ class CorePluginUnitTest {
 
         cb.reset("com.demo.p1")
         assertFalse(cb.isTripped("com.demo.p1"))
+    }
+
+    @Test
+    fun filePluginDexCachePersistsAcrossInstancesAndInvalidatesOnVersionChange() {
+        val cacheDir = tempDir.resolve("dexcache").toFile()
+        val cacheV1 = FilePluginDexCache(cacheDir, "com.hchen.slx.bodian", "cn.wenyu.bodian", 100L)
+        assertEquals(null, cacheV1.getString("runner_class"))
+        cacheV1.putString("runner_class", "com.bodian.LyricsRunner4Flutter")
+        assertEquals("com.bodian.LyricsRunner4Flutter", cacheV1.getString("runner_class"))
+
+        // Re-open with same versionCode -> cache hit
+        val cacheV1Reloaded = FilePluginDexCache(cacheDir, "com.hchen.slx.bodian", "cn.wenyu.bodian", 100L)
+        assertEquals("com.bodian.LyricsRunner4Flutter", cacheV1Reloaded.getString("runner_class"))
+
+        // Re-open with new versionCode -> automatically invalidated
+        val cacheV2 = FilePluginDexCache(cacheDir, "com.hchen.slx.bodian", "cn.wenyu.bodian", 101L)
+        assertEquals(null, cacheV2.getString("runner_class"))
+        cacheV2.putString("runner_class", "com.bodian.v2.LyricsRunner4Flutter")
+        assertEquals("com.bodian.v2.LyricsRunner4Flutter", cacheV2.getString("runner_class"))
+    }
+
+    @Test
+    fun validatorExtractsIconBytesAndRecordPersistsIconFilePath() {
+        val manifest = """
+            {
+              "schemaVersion": 1,
+              "id": "com.hchen.slx.bodian",
+              "name": "Bodian Music",
+              "version": "1.0.0",
+              "versionCode": 100,
+              "apiVersion": 1,
+              "minHostVersionCode": 100,
+              "kind": "HYBRID",
+              "targetPackages": ["cn.wenyu.bodian"],
+              "entries": {
+                "appHook": "com.hchen.slx.bodian.BodianAppHookPlugin",
+                "resolver": "com.hchen.slx.bodian.BodianResolverPlugin"
+              }
+            }
+        """.trimIndent().toByteArray(StandardCharsets.UTF_8)
+        val fakeDex = byteArrayOf(0x64, 0x65, 0x78, 0x0a, 0x30, 0x33, 0x35, 0x00)
+        val fakePng = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+        val checksums = (
+            "${sha256(manifest)}  manifest.json\n" +
+                "${sha256(fakeDex)}  classes.dex\n" +
+                "${sha256(fakePng)}  icon.png\n"
+            ).toByteArray(StandardCharsets.UTF_8)
+
+        val file = buildZip(
+            "bodian.slxp",
+            mapOf(
+                "manifest.json" to manifest,
+                "classes.dex" to fakeDex,
+                "icon.png" to fakePng,
+                "META-INF/SHA256SUMS" to checksums,
+            ),
+        )
+        val res = SlxpArchiveValidator.validateFile(file, hostVersionCode = 100)
+        assertTrue(res is SlxpArchiveValidator.ValidationResult.Valid)
+        val valid = (res as SlxpArchiveValidator.ValidationResult.Valid).archive
+        assertTrue(fakePng.contentEquals(valid.iconBytes))
+
+        val rec = InstalledPluginRecord(
+            manifest = valid.manifest,
+            sha256 = valid.sha256,
+            enabled = true,
+            priority = 10,
+            installedAtMs = 1234L,
+            iconFilePath = "/data/user/0/com.hchen.superlyricx/files/plugins/com.hchen.slx.bodian/icon.img",
+        )
+        val decoded = InstalledPluginRecord.decodeList(InstalledPluginRecord.encodeList(listOf(rec)))
+        assertEquals(1, decoded.size)
+        assertEquals(rec.iconFilePath, decoded[0].iconFilePath)
     }
 
     private fun buildZip(name: String, entries: Map<String, ByteArray>): File {

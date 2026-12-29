@@ -125,9 +125,18 @@ class PluginRepository(
         val safeDirName = manifest.id.replace(Regex("[^a-zA-Z0-9._-]"), "_")
         val targetDir = File(pluginsDir, safeDirName).apply { mkdirs() }
         val targetFile = File(targetDir, "plugin.slxp")
+        val iconFile = File(targetDir, "icon.img")
 
         return try {
             stagedFile.copyTo(targetFile, overwrite = true)
+            val iconBytes = valid.iconBytes
+            val persistedIconPath = if (iconBytes != null && iconBytes.isNotEmpty()) {
+                iconFile.writeBytes(iconBytes)
+                iconFile.absolutePath
+            } else {
+                if (iconFile.isFile) iconFile.delete()
+                ""
+            }
             val remoteName = if (manifest.supportsAppHook) {
                 InstalledPluginRecord.remoteFileNameFor(manifest.id)
             } else {
@@ -150,6 +159,7 @@ class PluginRepository(
                 sourceUrl = sourceUrl,
                 localFilePath = targetFile.absolutePath,
                 remoteFileName = remoteName,
+                iconFilePath = persistedIconPath,
             )
             if (prevIndex >= 0) {
                 existing[prevIndex] = record

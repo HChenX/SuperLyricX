@@ -55,6 +55,7 @@ sealed class PendingPluginInstall {
         val manifest: PluginManifest,
         val sha256: String,
         val conflicts: List<ScopeConflictDetector.ScopeConflict>,
+        val iconBytes: ByteArray? = null,
     ) : PendingPluginInstall()
 }
 
@@ -200,6 +201,7 @@ class PluginViewModel(
                                 manifest = result.archive.manifest,
                                 sha256 = result.archive.sha256,
                                 conflicts = conflicts,
+                                iconBytes = result.archive.iconBytes,
                             )
                         )
                     }
@@ -427,6 +429,10 @@ class PluginViewModel(
                 onResult(ok, msg)
             }
         }
+    }
+
+    suspend fun loadStoreIconFile(pluginId: String, iconUrl: String): File? = withContext(Dispatchers.IO) {
+        storeRepo.fetchStoreIconFile(pluginId, iconUrl)
     }
 
     private fun missingScopesFor(record: InstalledPluginRecord): List<String> {

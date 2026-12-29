@@ -23,6 +23,7 @@ package com.hchen.superlyricx.ui.screen
 
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.graphics.BitmapFactory
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -33,6 +34,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -47,6 +49,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -75,8 +78,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -107,7 +113,10 @@ import com.hchen.superlyricx.ui.viewmodel.PendingPluginInstall
 import com.hchen.superlyricx.ui.viewmodel.PendingScopePrompt
 import com.hchen.superlyricx.ui.viewmodel.PluginUiState
 import com.hchen.superlyricx.ui.viewmodel.PluginViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
@@ -348,6 +357,7 @@ fun PluginsLayout(
                             backdrop = pageBgBackdrop,
                             scrollBehavior = scrollBehavior,
                             refreshTexts = refreshTexts,
+                            viewModel = viewModel,
                             onRefresh = { viewModel.refreshStore() },
                             onSelectKind = { kind ->
                                 haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
@@ -459,6 +469,7 @@ fun PluginsLayout(
                         StorePluginCard(
                             item = item,
                             installedVersionCode = installedMap[item.id]?.manifest?.versionCode,
+                            viewModel = viewModel,
                             onInstallClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.Confirm)
                                 searchExpanded = false
@@ -484,6 +495,7 @@ fun PluginsLayout(
     if (pendingInstall != null) {
         PluginRiskConfirmDialog(
             pending = pendingInstall,
+            viewModel = viewModel,
             backdrop = glassBackdrop,
             onDismiss = { viewModel.dismissPendingInstall() },
             onConfirm = {
@@ -625,6 +637,7 @@ private fun StorePluginsPage(
     backdrop: Backdrop?,
     scrollBehavior: top.yukonga.miuix.kmp.basic.ScrollBehavior,
     refreshTexts: List<String>,
+    viewModel: PluginViewModel,
     onRefresh: () -> Unit,
     onSelectKind: (PluginKind?) -> Unit,
     onInstallClick: (StorePluginItem) -> Unit,
@@ -721,6 +734,7 @@ private fun StorePluginsPage(
                                     StorePluginCard(
                                         item = item,
                                         installedVersionCode = installedMap[item.id]?.manifest?.versionCode,
+                                        viewModel = viewModel,
                                         onInstallClick = { onInstallClick(item) },
                                         onOpenRepo = { onOpenRepo(item.repoUrl) },
                                     )
@@ -831,6 +845,13 @@ private fun InstalledPluginCard(
                     if (manifest.author.isNotBlank()) append(" · ").append(manifest.author)
                     if (manifest.description.isNotBlank()) append("\n").append(manifest.description)
                 },
+                startAction = {
+                    PluginIconAvatar(
+                        name = manifest.name,
+                        iconFilePath = record.iconFilePath,
+                        modifier = Modifier.padding(end = 12.dp),
+                    )
+                },
                 checked = record.enabled,
                 onCheckedChange = onToggleEnabled,
             )
@@ -895,6 +916,7 @@ private fun InstalledPluginCard(
 private fun StorePluginCard(
     item: StorePluginItem,
     installedVersionCode: Int?,
+    viewModel: PluginViewModel,
     onInstallClick: () -> Unit,
     onOpenRepo: () -> Unit,
     modifier: Modifier = Modifier,
@@ -916,6 +938,13 @@ private fun StorePluginCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                PluginIconAvatar(
+                    name = item.name,
+                    remotePluginId = item.id,
+                    remoteIconUrl = item.iconUrl,
+                    viewModel = viewModel,
+                    modifier = Modifier.padding(end = 12.dp),
+                )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = item.name,
@@ -990,6 +1019,7 @@ private fun StorePluginCard(
 @Composable
 private fun PluginRiskConfirmDialog(
     pending: PendingPluginInstall,
+    viewModel: PluginViewModel,
     backdrop: Backdrop?,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
@@ -1033,6 +1063,46 @@ private fun PluginRiskConfirmDialog(
                 .padding(vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                when (pending) {
+                    is PendingPluginInstall.FromLocalFile -> PluginIconAvatar(
+                        name = name,
+                        iconBytes = pending.iconBytes,
+                        size = 44.dp,
+                    )
+                    is PendingPluginInstall.FromStore -> PluginIconAvatar(
+                        name = name,
+                        remotePluginId = pending.item.id,
+                        remoteIconUrl = pending.item.iconUrl,
+                        viewModel = viewModel,
+                        size = 44.dp,
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = name,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "$id · v$version",
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = colorScheme.onSurfaceVariantSummary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
             if (conflicts.isNotEmpty()) {
                 val summary = formatConflictList(conflicts)
                 Box(
@@ -1120,6 +1190,37 @@ private fun PluginDetailDialog(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                PluginIconAvatar(
+                    name = manifest.name,
+                    iconFilePath = record.iconFilePath,
+                    size = 48.dp,
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = manifest.name,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (manifest.description.isNotBlank()) {
+                        Text(
+                            text = manifest.description,
+                            fontSize = 12.sp,
+                            color = colorScheme.onSurfaceVariantSummary,
+                            lineHeight = 16.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
             if (manifest.author.isNotBlank()) {
                 MetaLine(stringResource(R.string.plugins_author), manifest.author)
             }
@@ -1493,6 +1594,64 @@ private fun EmptyStateCard(title: String, summary: String) {
         ) {
             Text(text = title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colorScheme.onSurface)
             Text(text = summary, fontSize = 13.sp, color = colorScheme.onSurfaceVariantSummary)
+        }
+    }
+}
+
+@Composable
+private fun PluginIconAvatar(
+    name: String,
+    modifier: Modifier = Modifier,
+    iconFilePath: String = "",
+    iconBytes: ByteArray? = null,
+    remotePluginId: String = "",
+    remoteIconUrl: String = "",
+    viewModel: PluginViewModel? = null,
+    size: androidx.compose.ui.unit.Dp = 40.dp,
+) {
+    var bitmap by remember(iconFilePath, iconBytes, remoteIconUrl) { mutableStateOf<ImageBitmap?>(null) }
+
+    LaunchedEffect(iconFilePath, iconBytes, remotePluginId, remoteIconUrl) {
+        bitmap = withContext(Dispatchers.IO) {
+            runCatching {
+                when {
+                    iconBytes != null && iconBytes.isNotEmpty() ->
+                        BitmapFactory.decodeByteArray(iconBytes, 0, iconBytes.size)?.asImageBitmap()
+                    iconFilePath.isNotBlank() && File(iconFilePath).isFile ->
+                        BitmapFactory.decodeFile(iconFilePath)?.asImageBitmap()
+                    remoteIconUrl.isNotBlank() && viewModel != null -> {
+                        val file = viewModel.loadStoreIconFile(remotePluginId, remoteIconUrl)
+                        file?.takeIf { it.isFile }?.let { BitmapFactory.decodeFile(it.absolutePath)?.asImageBitmap() }
+                    }
+                    else -> null
+                }
+            }.getOrNull()
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(RoundedCornerShape(10.dp))
+            .background(colorScheme.primaryContainer.copy(alpha = 0.55f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        val loaded = bitmap
+        if (loaded != null) {
+            Image(
+                bitmap = loaded,
+                contentDescription = name,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            val glyph = name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "P"
+            Text(
+                text = glyph,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+                color = colorScheme.onPrimaryContainer,
+            )
         }
     }
 }
