@@ -48,12 +48,18 @@ dependencies {
     testRuntimeOnly(libs.junit.platform.launcher)
 }
 
+val publishVersion = providers.gradleProperty("VERSION")
+    .orElse(providers.environmentVariable("VERSION"))
+    .map { it.trim() }
+    .filter { it.isNotEmpty() }
+    .orElse("1.0.0")
+
 publishing {
     publications {
         register<MavenPublication>("release") {
             groupId = "com.github.HChenX.SuperLyricX"
             artifactId = "plugin-api"
-            version = "1.0.0"
+            version = publishVersion.get()
 
             afterEvaluate {
                 from(components["release"])

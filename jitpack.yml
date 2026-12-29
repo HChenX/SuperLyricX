@@ -1,0 +1,16 @@
+jdk:
+  - openjdk21
+
+before_install:
+  - |
+    if [ -n "${ANDROID_HOME:-}" ]; then
+      for sm in "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "$ANDROID_HOME/tools/bin/sdkmanager"; do
+        if [ -x "$sm" ]; then
+          yes | "$sm" --licenses >/dev/null 2>&1 || true
+          break
+        fi
+      done
+    fi
+
+install:
+  - ./gradlew :plugin-api:publishToMavenLocal -x test --no-daemon --stacktrace
