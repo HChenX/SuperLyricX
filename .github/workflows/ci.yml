@@ -131,6 +131,15 @@ jobs:
           retention-days: 30
           if-no-files-found: warn
 
+      - name: Upload Lint report on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: lint-report-${{ github.run_id }}
+          path: app/build/reports/lint-results-debug.*
+          retention-days: 7
+          if-no-files-found: ignore
+
       - name: Clean up ephemeral signing material
         if: always()
         run: rm -f local.properties "${RUNNER_TEMP}/release.jks"

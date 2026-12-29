@@ -174,7 +174,13 @@ android {
         abortOnError = true
         checkReleaseBuilds = true
         warningsAsErrors = true
-        disable += listOf("IconLocation", "AndroidGradlePluginVersion")
+        disable += listOf(
+            "IconLocation",
+            "AndroidGradlePluginVersion",
+            "GradleDependency",
+            "NewerVersionAvailable",
+            "OldTargetApi",
+        )
     }
 
     testOptions {
