@@ -57,8 +57,8 @@ val publishVersion = providers.gradleProperty("VERSION")
 publishing {
     publications {
         register<MavenPublication>("release") {
-            groupId = "com.github.HChenX.SuperLyricX"
-            artifactId = "plugin-api"
+            groupId = "com.github.HChenX"
+            artifactId = "SuperLyricX"
             version = publishVersion.get()
 
             afterEvaluate {
