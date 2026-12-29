@@ -31,6 +31,9 @@
 -keep class com.hchen.hooktool.host.** { *; }
 -keep class com.hchen.hooktool.config.** { *; }
 -keep class com.hchen.hooktool.log.** { *; }
+-keep class kotlin.** { *; }
+-keep class kotlinx.** { *; }
+-keep class androidx.annotation.** { *; }
 
 # Keep Gson DTOs in network module
 -keepclassmembers class com.hchen.superlyricx.network.** {

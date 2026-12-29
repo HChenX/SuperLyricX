@@ -101,11 +101,14 @@ object EngineStatusClient {
         }
     }
 
-    fun notifyPluginsReload() {
+    fun notifyPluginsReload(registryJson: String? = null) {
         val binder = getStatusBinder() ?: return
         val data = Parcel.obtain()
         val reply = Parcel.obtain()
         try {
+            if (registryJson != null) {
+                data.writeString(registryJson)
+            }
             if (binder.transact(SlxPrefs.TX_RELOAD_PLUGINS, data, reply, 0)) {
                 reply.readException()
             }

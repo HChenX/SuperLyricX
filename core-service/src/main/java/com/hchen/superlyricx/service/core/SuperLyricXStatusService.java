@@ -76,7 +76,8 @@ public final class SuperLyricXStatusService extends Binder {
                 yield true;
             }
             case SlxPrefs.TX_RELOAD_PLUGINS -> {
-                mRuntime.reloadPlugins();
+                String registryJson = data.dataAvail() > 0 ? data.readString() : null;
+                mRuntime.reloadPlugins(registryJson);
                 if (reply != null) {
                     reply.writeNoException();
                 }

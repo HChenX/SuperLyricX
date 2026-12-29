@@ -290,6 +290,14 @@ public final class LyricRuntime {
         mPluginCoordinator.reloadRegistry();
     }
 
+    public void reloadPlugins(@Nullable String registryJson) {
+        if (registryJson != null) {
+            mPluginCoordinator.applyRegistryJson(registryJson);
+        } else {
+            mPluginCoordinator.reloadRegistry();
+        }
+    }
+
     @NonNull
     public String getPluginRuntimeStatesJson() {
         return mPluginCoordinator.getRuntimeStatesJson();

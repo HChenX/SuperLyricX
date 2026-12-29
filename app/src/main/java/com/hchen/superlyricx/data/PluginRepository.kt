@@ -264,22 +264,22 @@ class PluginRepository(
 
     fun saveBooleanSetting(pluginId: String, key: String, value: Boolean) {
         val fullKey = "cfg_${pluginId}_$key"
-        localConfigPrefs().edit { putBoolean(fullKey, value) }
-        remoteConfigPrefs()?.edit { putBoolean(fullKey, value) }
+        localConfigPrefs().edit(commit = true) { putBoolean(fullKey, value) }
+        remoteConfigPrefs()?.edit(commit = true) { putBoolean(fullKey, value) }
         EngineStatusClient.notifyPluginsReload()
     }
 
     fun saveIntSetting(pluginId: String, key: String, value: Int) {
         val fullKey = "cfg_${pluginId}_$key"
-        localConfigPrefs().edit { putInt(fullKey, value) }
-        remoteConfigPrefs()?.edit { putInt(fullKey, value) }
+        localConfigPrefs().edit(commit = true) { putInt(fullKey, value) }
+        remoteConfigPrefs()?.edit(commit = true) { putInt(fullKey, value) }
         EngineStatusClient.notifyPluginsReload()
     }
 
     fun saveStringSetting(pluginId: String, key: String, value: String) {
         val fullKey = "cfg_${pluginId}_$key"
-        localConfigPrefs().edit { putString(fullKey, value) }
-        remoteConfigPrefs()?.edit { putString(fullKey, value) }
+        localConfigPrefs().edit(commit = true) { putString(fullKey, value) }
+        remoteConfigPrefs()?.edit(commit = true) { putString(fullKey, value) }
         EngineStatusClient.notifyPluginsReload()
     }
 
@@ -335,13 +335,13 @@ class PluginRepository(
 
     private fun persistRegistry(records: List<InstalledPluginRecord>) {
         val json = InstalledPluginRecord.encodeList(records)
-        localRegistryPrefs().edit {
+        localRegistryPrefs().edit(commit = true) {
             putString(PluginIpcProtocol.KEY_INSTALLED_REGISTRY_JSON, json)
         }
-        remoteRegistryPrefs()?.edit {
+        remoteRegistryPrefs()?.edit(commit = true) {
             putString(PluginIpcProtocol.KEY_INSTALLED_REGISTRY_JSON, json)
         }
-        EngineStatusClient.notifyPluginsReload()
+        EngineStatusClient.notifyPluginsReload(json)
     }
 
     private fun syncFileToXposedRemote(localFile: File, remoteName: String) {
