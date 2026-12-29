@@ -1,0 +1,256 @@
+name: Auto Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "[0-9]*.*"
+      - "v[0-9]*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional release tag (defaults to versionName in app/build.gradle.kts)"
+        required: false
+        default: ""
+      prerelease:
+        description: "Mark as pre-release (auto-detected for -alpha/-beta/-rc if false)"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  detect:
+    name: Detect Version & Release Trigger
+    runs-on: ubuntu-latest
+    outputs:
+      should_release: ${{ steps.check.outputs.should_release }}
+      tag: ${{ steps.check.outputs.tag }}
+      version_name: ${{ steps.check.outputs.version_name }}
+      version_code: ${{ steps.check.outputs.version_code }}
+      is_prerelease: ${{ steps.check.outputs.is_prerelease }}
+      needs_tag_creation: ${{ steps.check.outputs.needs_tag_creation }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check whether a release should be published
+        id: check
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          python3 - <<'PY'
+          import os, re, subprocess
+          from pathlib import Path
+
+          def read_version(text: str) -> tuple[str, str]:
+              m_name = re.search(r'versionName\s*=\s*"([^"]+)"', text)
+              m_code = re.search(r'versionCode\s*=\s*(\d+)', text)
+              return (m_name.group(1).strip() if m_name else "", m_code.group(1).strip() if m_code else "")
+
+          def git_out(*args: str) -> str:
+              r = subprocess.run(["git", *args], capture_output=True, text=True, check=False)
+              return r.stdout.strip() if r.returncode == 0 else ""
+
+          cur_text = Path("app/build.gradle.kts").read_text(encoding="utf-8")
+          ver_name, ver_code = read_version(cur_text)
+          event = os.environ["EVENT_NAME"]
+          ref = os.environ["GITHUB_REF"]
+          ref_name = os.environ["GITHUB_REF_NAME"]
+
+          should_release = False
+          tag = ""
+          needs_tag = False
+
+          if event == "workflow_dispatch":
+              tag = os.environ.get("INPUT_TAG", "").strip() or ver_name
+              should_release = bool(tag)
+              needs_tag = bool(tag) and not bool(git_out("rev-parse", "-q", "--verify", f"refs/tags/{tag}"))
+          elif ref.startswith("refs/tags/"):
+              tag = ref_name
+              should_release = True
+              needs_tag = False
+          elif ref == "refs/heads/main":
+              before = os.environ.get("BEFORE_SHA", "").strip()
+              prev_text = ""
+              if before and set(before) != {"0"}:
+                  prev_text = git_out("show", f"{before}:app/build.gradle.kts")
+              else:
+                  prev_text = git_out("show", "HEAD~1:app/build.gradle.kts")
+              prev_name, prev_code = read_version(prev_text) if prev_text else ("", "")
+
+              version_changed = bool(ver_name) and (ver_name != prev_name or ver_code != prev_code)
+              if version_changed:
+                  tag = ver_name
+                  tag_exists = bool(git_out("rev-parse", "-q", "--verify", f"refs/tags/{tag}")) or \
+                               bool(git_out("rev-parse", "-q", "--verify", f"refs/tags/v{tag}"))
+                  if not tag_exists:
+                      should_release = True
+                      needs_tag = True
+                  else:
+                      print(f"Tag for version {ver_name} already exists; skipping auto-release on push.")
+              else:
+                  print(f"app/build.gradle.kts changed without version bump ({prev_name}/{prev_code} -> {ver_name}/{ver_code}); skipping release.")
+
+          is_pre = (os.environ.get("INPUT_PRERELEASE", "false").lower() == "true") or bool(
+              re.search(r"-(alpha|beta|rc|dev|snapshot)", tag, re.IGNORECASE)
+          )
+
+          out_path = Path(os.environ["GITHUB_OUTPUT"])
+          with out_path.open("a", encoding="utf-8") as f:
+              f.write(f"should_release={'true' if should_release else 'false'}\n")
+              f.write(f"tag={tag}\n")
+              f.write(f"version_name={ver_name}\n")
+              f.write(f"version_code={ver_code}\n")
+              f.write(f"is_prerelease={'true' if is_pre else 'false'}\n")
+              f.write(f"needs_tag_creation={'true' if needs_tag else 'false'}\n")
+          print(f"Decision: should_release={should_release}, tag={tag}, version={ver_name} ({ver_code}), prerelease={is_pre}, needs_tag={needs_tag}")
+          PY
+
+  release:
+    name: Build & Publish Release
+    needs: detect
+    if: needs.detect.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -n "${ANDROID_HOME:-}" ]; then
+            for sm in "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "$ANDROID_HOME/tools/bin/sdkmanager"; do
+              if [ -x "$sm" ]; then
+                yes | "$sm" --licenses >/dev/null 2>&1 || true
+                break
+              fi
+            done
+          fi
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Configure release signing
+        id: signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_ALIAS_PASSWORD: ${{ secrets.KEY_ALIAS_PASSWORD }}
+        run: |
+          if [ -n "${KEYSTORE_BASE64}" ] && [ -n "${KEYSTORE_PASSWORD}" ] && [ -n "${KEY_ALIAS}" ] && [ -n "${KEY_ALIAS_PASSWORD}" ]; then
+            KEYSTORE_PATH="${RUNNER_TEMP}/release.jks"
+            printf '%s' "${KEYSTORE_BASE64}" | base64 --decode > "${KEYSTORE_PATH}"
+            printf 'keyStoreFile=%s\nkeyStorePassword=%s\nkeyAlias=%s\nkeyAliasPassword=%s\n' \
+              "${KEYSTORE_PATH}" "${KEYSTORE_PASSWORD}" "${KEY_ALIAS}" "${KEY_ALIAS_PASSWORD}" > local.properties
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Verify headers, unit tests, lint, and assemble Release APK
+        run: |
+          chmod +x gradlew
+          ./gradlew checkLicenseHeaders \
+            :plugin-api:testDebugUnitTest \
+            :core-kernel:test \
+            :core-audio:testDebugUnitTest \
+            :core-network:testDebugUnitTest \
+            :core-plugin:testDebugUnitTest \
+            :core-service:testDebugUnitTest \
+            :app:testDebugUnitTest \
+            :app:lintDebug \
+            :app:assembleRelease \
+            --no-daemon --stacktrace
+
+      - name: Also build Debug APK as fallback when signing is unconfigured
+        if: steps.signing.outputs.enabled != 'true'
+        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Stage release files & generate smart changelog
+        env:
+          TAG: ${{ needs.detect.outputs.tag }}
+          VER_NAME: ${{ needs.detect.outputs.version_name }}
+          VER_CODE: ${{ needs.detect.outputs.version_code }}
+          IS_PRE: ${{ needs.detect.outputs.is_prerelease }}
+          SIGNING_ENABLED: ${{ steps.signing.outputs.enabled }}
+          REPO_SLUG: ${{ github.repository }}
+        run: |
+          mkdir -p release-assets
+          cp app/build/outputs/apk/release/*.apk release-assets/
+          if [ "${SIGNING_ENABLED}" != "true" ]; then
+            cp app/build/outputs/apk/debug/*.apk release-assets/
+          fi
+          (cd release-assets && sha256sum *.apk > SHA256SUMS.txt)
+
+          ARGS=(
+            --repo-slug "${REPO_SLUG}"
+            --tag "${TAG}"
+            --version-name "${VER_NAME}"
+            --version-code "${VER_CODE}"
+            --output release-notes.md
+          )
+          if [ "${IS_PRE}" = "true" ]; then
+            ARGS+=(--prerelease)
+          fi
+          if [ "${SIGNING_ENABLED}" != "true" ]; then
+            ARGS+=(--unsigned-warning)
+          fi
+          for apk in release-assets/*.apk; do
+            ARGS+=(--artifact "${apk}")
+          done
+          python3 .github/scripts/generate_release_notes.py "${ARGS[@]}"
+          cat release-notes.md
+
+      - name: Create Git tag when triggered by version bump
+        if: needs.detect.outputs.needs_tag_creation == 'true'
+        env:
+          TAG: ${{ needs.detect.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "${TAG}" -m "Release ${TAG}"
+          git push origin "refs/tags/${TAG}"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.detect.outputs.tag }}
+          name: "SuperLyricX ${{ needs.detect.outputs.tag }}"
+          body_path: release-notes.md
+          prerelease: ${{ needs.detect.outputs.is_prerelease == 'true' }}
+          files: |
+            release-assets/*.apk
+            release-assets/SHA256SUMS.txt
+
+      - name: Clean up ephemeral signing material
+        if: always()
+        run: rm -f local.properties "${RUNNER_TEMP}/release.jks"
