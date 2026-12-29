@@ -136,6 +136,9 @@ class UniversalLyricEngine @JvmOverloads constructor(
     private var activePluginHoldEpoch: Long = -1L
 
     @Volatile
+    private var activePluginSubmittedEpoch: Long = -1L
+
+    @Volatile
     private var pendingHoldFuture: ScheduledFuture<*>? = null
 
     @Volatile
@@ -182,6 +185,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
             activePluginOwnerId = null
             activePluginOwnerPriority = Int.MAX_VALUE
             activePluginHoldEpoch = -1L
+            activePluginSubmittedEpoch = -1L
         }
     }
 
@@ -253,12 +257,13 @@ class UniversalLyricEngine @JvmOverloads constructor(
                 )
                 return false
             }
+            epochSnapshot = trackEpochSeq.get()
             pendingHoldFuture?.cancel(false)
             pendingHoldFuture = null
             activePluginHoldEpoch = -1L
+            activePluginSubmittedEpoch = epochSnapshot
             activePluginOwnerId = pluginId
             activePluginOwnerPriority = priority
-            epochSnapshot = trackEpochSeq.get()
         }
 
         cancelAllCaptures()
@@ -329,6 +334,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
             pendingHoldFuture?.cancel(false)
             pendingHoldFuture = null
             activePluginHoldEpoch = -1L
+            activePluginSubmittedEpoch = trackEpochSeq.get()
             activePluginOwnerId = pluginId
             activePluginOwnerPriority = priority
         }
@@ -394,17 +400,26 @@ class UniversalLyricEngine @JvmOverloads constructor(
         priority: Int,
         timeoutMs: Long,
         timeoutPolicy: TimeoutPolicy,
+        expectedTrackEpoch: Long? = null,
     ): Boolean {
         if (packageName.isBlank() || callback.isNativePublisher(packageName)) return false
         val clampedTimeout = timeoutMs.coerceIn(300L, 30_000L)
         val epoch: Long
         synchronized(pluginArbitrationLock) {
             if (activePackage.isNotEmpty() && activePackage != packageName) return false
+            epoch = trackEpochSeq.get()
+            if (expectedTrackEpoch != null && epoch != expectedTrackEpoch) {
+                return false
+            }
             val currentOwner = activePluginOwnerId
             if (currentOwner != null && currentOwner != pluginId && priority > activePluginOwnerPriority) {
                 return false
             }
-            epoch = trackEpochSeq.get()
+            // Do not arm a hold timer (or regress status to PLUGIN_HOLDING) if this epoch already
+            // received a lyric/pure-music submission from a plugin of equal or higher priority.
+            if (activePluginSubmittedEpoch == epoch && currentOwner != null && priority >= activePluginOwnerPriority) {
+                return false
+            }
             pendingHoldFuture?.cancel(false)
             activePluginOwnerId = pluginId
             activePluginOwnerPriority = priority
@@ -447,6 +462,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
             pendingHoldFuture?.cancel(false)
             pendingHoldFuture = null
             activePluginHoldEpoch = -1L
+            activePluginSubmittedEpoch = -1L
             activePluginOwnerId = null
             activePluginOwnerPriority = Int.MAX_VALUE
             epoch = trackEpochSeq.get()
@@ -466,7 +482,11 @@ class UniversalLyricEngine @JvmOverloads constructor(
     ) {
         val shouldFallback: Boolean
         synchronized(pluginArbitrationLock) {
-            if (trackEpochSeq.get() != epoch || activePluginHoldEpoch != epoch || activePluginOwnerId != pluginId) {
+            if (trackEpochSeq.get() != epoch ||
+                activePluginHoldEpoch != epoch ||
+                activePluginSubmittedEpoch == epoch ||
+                activePluginOwnerId != pluginId
+            ) {
                 return
             }
             pendingHoldFuture = null
@@ -724,6 +744,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
                                 priority = gateway.priorityOf(outcome.pluginId),
                                 timeoutMs = res.timeoutMs,
                                 timeoutPolicy = res.timeoutPolicy,
+                                expectedTrackEpoch = trackEpoch,
                             )
                         }
                         is ResolveResult.Proceed -> {

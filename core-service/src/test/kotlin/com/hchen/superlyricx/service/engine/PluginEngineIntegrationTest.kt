@@ -345,6 +345,63 @@ class PluginEngineIntegrationTest {
         }
     }
 
+    @Test
+    fun lateResolverHoldAfterAppHookSubmitDoesNotFallbackToCore() {
+        val online = CountingOnlineProvider(coreDoc("Shun"))
+        val resolved = mutableListOf<Pair<LyricDoc, EngineLyricSource>>()
+        val holdScheduler = Executors.newSingleThreadScheduledExecutor()
+        try {
+            lateinit var engine: UniversalLyricEngine
+            val racingGateway = object : PluginDispatchGateway {
+                override fun hasResolverForPackage(packageName: String) = packageName == "cn.wenyu.bodian"
+                override fun resolveTrack(trackEpoch: Long, snapshot: TrackSnapshot): PluginResolveOutcome {
+                    // Simulate APP_HOOK submitting cached lyric while Resolver IPC is in flight
+                    assertTrue(
+                        engine.onPluginSubmittedLyric(
+                            packageName = "cn.wenyu.bodian",
+                            pluginId = "com.hchen.slx.bodian",
+                            pluginName = "Bodian",
+                            priority = 0,
+                            doc = pluginDoc("Shun"),
+                            options = SubmitOptions(sourceLabel = "Bodian LRCX"),
+                        )
+                    )
+                    return PluginResolveOutcome(
+                        result = ResolveResult.Hold(
+                            timeoutMs = 300L,
+                            timeoutPolicy = TimeoutPolicy.FALLBACK_TO_CORE,
+                        ),
+                        pluginId = "com.hchen.slx.bodian",
+                        pluginName = "Bodian",
+                    )
+                }
+                override fun notifyPlaybackState(snapshot: TrackSnapshot) = Unit
+                override fun priorityOf(pluginId: String) = 0
+            }
+            engine = buildEngine(online, gateway = racingGateway, resolved = resolved, holdScheduler = holdScheduler)
+            engine.onMediaSnapshot(
+                MediaSnapshot(
+                    packageName = "cn.wenyu.bodian",
+                    title = "Shun",
+                    artist = "Zheng Runze",
+                    durationMs = 284_000L,
+                    timestampMs = 1_000L,
+                )
+            )
+
+            // Wait past the hold timeout and verify core fallback NEVER fired
+            Thread.sleep(450L)
+            assertEquals(0, online.calls.get())
+            assertEquals(EngineResolutionState.MATCHED, engine.currentStatus().resolutionState)
+            assertEquals(EngineLyricSource.PLUGIN, engine.currentStatus().lyricSource)
+            assertEquals("com.hchen.slx.bodian", engine.currentStatus().pluginId)
+            assertEquals(1, resolved.size)
+            assertEquals(EngineLyricSource.PLUGIN, resolved[0].second)
+        } finally {
+            holdScheduler.shutdownNow()
+        }
+    }
+
     private fun buildEngine(
         online: CountingOnlineProvider,
         gateway: PluginDispatchGateway?,
