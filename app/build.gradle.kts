@@ -65,7 +65,7 @@ abstract class GitBuildHashValueSource : ValueSource<String, GitBuildHashValueSo
     private fun runGitBytes(dir: File, vararg args: String): ByteArray {
         val proc = ProcessBuilder(listOf("git") + args.toList())
             .directory(dir)
-            .redirectErrorStream(false)
+            .redirectError(ProcessBuilder.Redirect.DISCARD)
             .start()
         val out = proc.inputStream.readBytes()
         proc.waitFor()

@@ -27,3 +27,5 @@ subprojects {
         }
     }
 }
+
+apply(from = "gradle/license-header.gradle.kts")

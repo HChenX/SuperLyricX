@@ -58,6 +58,19 @@ publishing {
             afterEvaluate {
                 from(components["release"])
             }
+
+            pom {
+                name.set("SuperLyricX Plugin API")
+                description.set("Public plugin SDK contract for SuperLyricX (.slxp) plugins.")
+                url.set("https://github.com/HChenX/SuperLyricX")
+                licenses {
+                    license {
+                        name.set("GNU Lesser General Public License v2.1 or later")
+                        url.set("https://www.gnu.org/licenses/old-licenses/lgpl-2.1.txt")
+                        distribution.set("repo")
+                    }
+                }
+            }
         }
     }
 }
