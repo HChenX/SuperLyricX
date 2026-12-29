@@ -256,10 +256,7 @@ fun ApiLayout(
                         defaultWindowInsetsPadding = false,
                         actions = {
                             GlassIconButton(
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
-                                    showDebugMenu = !showDebugMenu
-                                },
+                                onClick = { showDebugMenu = !showDebugMenu },
                                 modifier = Modifier.glassPopupAnchor(debugMenuAnchor, 20.dp),
                             ) {
                                 Icon(

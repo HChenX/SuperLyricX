@@ -126,7 +126,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
-import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.PullToRefresh
@@ -1215,8 +1214,6 @@ private fun PluginRiskConfirmDialog(
                         }
                     }
 
-                    HorizontalDivider(color = colorScheme.dividerLine.copy(alpha = 0.5f))
-
                     PluginMetadataFields(
                         author = author,
                         kind = kind,
@@ -1375,11 +1372,6 @@ private fun PluginDetailBottomSheet(
                         }
                     }
 
-                    HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                        color = colorScheme.dividerLine.copy(alpha = 0.5f),
-                    )
-
                     SwitchPreference(
                         title = stringResource(R.string.plugins_enable_plugin),
                         summary = statusText,
@@ -1450,19 +1442,13 @@ private fun PluginDetailBottomSheet(
                     colors = sheetCardColors,
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
-                        manifest.settingsSchema.forEachIndexed { idx, schema ->
+                        manifest.settingsSchema.forEach { schema ->
                             DeclarativeSettingRow(
                                 pluginId = manifest.id,
                                 schema = schema,
                                 viewModel = viewModel,
                                 backdrop = backdrop,
                             )
-                            if (idx < manifest.settingsSchema.lastIndex) {
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(horizontal = 16.dp),
-                                    color = colorScheme.dividerLine.copy(alpha = 0.35f),
-                                )
-                            }
                         }
                     }
                 }
@@ -1569,8 +1555,6 @@ private fun PluginDetailBottomSheet(
                             }
                         }
                     }
-
-                    HorizontalDivider(color = colorScheme.dividerLine.copy(alpha = 0.5f))
 
                     GlassDialogButton(
                         onClick = {

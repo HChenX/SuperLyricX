@@ -297,10 +297,7 @@ fun BlacklistLayout(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 GlassIconButton(
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
-                                        searchExpanded = true
-                                    },
+                                    onClick = { searchExpanded = true },
                                 ) {
                                     Icon(
                                         imageVector = searchIcon,
@@ -309,10 +306,7 @@ fun BlacklistLayout(
                                     )
                                 }
                                 GlassIconButton(
-                                    onClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
-                                        showMoreMenu = !showMoreMenu
-                                    },
+                                    onClick = { showMoreMenu = !showMoreMenu },
                                     modifier = Modifier.glassPopupAnchor(moreMenuAnchor, 20.dp),
                                 ) {
                                     Icon(

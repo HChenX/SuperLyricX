@@ -27,8 +27,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.LayoutDirection
@@ -84,14 +82,10 @@ fun GlassBackNavigationIcon(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val haptic = LocalHapticFeedback.current
     val layoutDirection = LocalLayoutDirection.current
     val backIcon = remember { MiuixIcons.Symbol.ChevronBackward.toImageVector(defaultSize = 28.dp) }
     GlassIconButton(
-        onClick = {
-            haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
-            onClick()
-        },
+        onClick = onClick,
         modifier = modifier,
     ) {
         Icon(
