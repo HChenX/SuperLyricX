@@ -1878,7 +1878,7 @@ private fun RegistryUrlDialog(
                 fontSize = 13.sp,
                 lineHeight = 19.sp,
                 color = colorScheme.onSurfaceVariantSummary,
-                textAlign = TextAlign.Start,
+                textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),
             )
             GlassTextField(
