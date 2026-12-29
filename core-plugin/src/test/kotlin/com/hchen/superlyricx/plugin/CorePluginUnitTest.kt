@@ -338,6 +338,125 @@ class CorePluginUnitTest {
         assertEquals(rec.iconFilePath, decoded[0].iconFilePath)
     }
 
+    @Test
+    fun validatorEnforcesStrictKindBoundariesAndParsesAppHookPolicy() {
+        val fakeDex = byteArrayOf(0x64, 0x65, 0x78, 0x0a, 0x30, 0x33, 0x35, 0x00)
+
+        fun validateManifestJson(json: String, fileName: String): SlxpArchiveValidator.ValidationResult {
+            val manifestBytes = json.trimIndent().toByteArray(StandardCharsets.UTF_8)
+            val checksums = (
+                "${sha256(manifestBytes)}  manifest.json\n" +
+                    "${sha256(fakeDex)}  classes.dex\n"
+                ).toByteArray(StandardCharsets.UTF_8)
+            val zip = buildZip(
+                fileName,
+                mapOf(
+                    "manifest.json" to manifestBytes,
+                    "classes.dex" to fakeDex,
+                    "META-INF/SHA256SUMS" to checksums,
+                ),
+            )
+            return SlxpArchiveValidator.validateFile(zip, hostVersionCode = 100)
+        }
+
+        // Valid pure APP_HOOK with appHookPolicy
+        val validHook = validateManifestJson(
+            """
+            {
+              "schemaVersion": 1,
+              "id": "com.hchen.slx.bodian",
+              "name": "Bodian",
+              "version": "1.1.0",
+              "versionCode": 110,
+              "apiVersion": 1,
+              "minHostVersionCode": 100,
+              "kind": "APP_HOOK",
+              "targetPackages": ["cn.wenyu.bodian"],
+              "entries": { "appHook": "com.hchen.slx.bodian.BodianAppHookPlugin" },
+              "appHookPolicy": {
+                "holdOnTrackSwitch": true,
+                "holdTimeoutMs": 3000,
+                "timeoutPolicy": "STAY_SILENT"
+              },
+              "permissions": ["HOOK_TARGET_APP", "SUBMIT_LYRIC", "DEXKIT"]
+            }
+            """,
+            "valid_hook.slxp",
+        )
+        assertTrue(validHook is SlxpArchiveValidator.ValidationResult.Valid)
+        val policy = (validHook as SlxpArchiveValidator.ValidationResult.Valid).archive.manifest.appHookPolicy
+        assertTrue(policy != null && policy.holdOnTrackSwitch)
+        assertEquals(3000L, policy?.holdTimeoutMs)
+        assertEquals("STAY_SILENT", policy?.timeoutPolicy?.name)
+
+        // RESOLVER must not request HOOK_TARGET_APP or DEXKIT
+        val resolverWithHookPerm = validateManifestJson(
+            """
+            {
+              "schemaVersion": 1,
+              "id": "com.demo.badresolver",
+              "name": "Bad Resolver",
+              "version": "1.0.0",
+              "versionCode": 100,
+              "apiVersion": 1,
+              "minHostVersionCode": 100,
+              "kind": "RESOLVER",
+              "targetPackages": ["*"],
+              "entries": { "resolver": "com.demo.badresolver.Res" },
+              "permissions": ["HOOK_TARGET_APP"]
+            }
+            """,
+            "bad_resolver_perm.slxp",
+        )
+        assertTrue(resolverWithHookPerm is SlxpArchiveValidator.ValidationResult.Invalid)
+
+        // RESOLVER must not declare entries.appHook
+        val resolverWithHookEntry = validateManifestJson(
+            """
+            {
+              "schemaVersion": 1,
+              "id": "com.demo.badresolver2",
+              "name": "Bad Resolver 2",
+              "version": "1.0.0",
+              "versionCode": 100,
+              "apiVersion": 1,
+              "minHostVersionCode": 100,
+              "kind": "RESOLVER",
+              "targetPackages": ["*"],
+              "entries": {
+                "resolver": "com.demo.badresolver2.Res",
+                "appHook": "com.demo.badresolver2.Hook"
+              }
+            }
+            """,
+            "bad_resolver_entry.slxp",
+        )
+        assertTrue(resolverWithHookEntry is SlxpArchiveValidator.ValidationResult.Invalid)
+
+        // APP_HOOK must not declare entries.resolver
+        val hookWithResolverEntry = validateManifestJson(
+            """
+            {
+              "schemaVersion": 1,
+              "id": "com.demo.badhook",
+              "name": "Bad Hook",
+              "version": "1.0.0",
+              "versionCode": 100,
+              "apiVersion": 1,
+              "minHostVersionCode": 100,
+              "kind": "APP_HOOK",
+              "targetPackages": ["cn.wenyu.bodian"],
+              "entries": {
+                "appHook": "com.demo.badhook.Hook",
+                "resolver": "com.demo.badhook.Res"
+              }
+            }
+            """,
+            "bad_hook_entry.slxp",
+        )
+        assertTrue(hookWithResolverEntry is SlxpArchiveValidator.ValidationResult.Invalid)
+    }
+
     private fun buildZip(name: String, entries: Map<String, ByteArray>): File {
         val file = tempDir.resolve(name).toFile()
         ZipOutputStream(FileOutputStream(file)).use { zos ->

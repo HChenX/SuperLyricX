@@ -52,6 +52,7 @@ object SlxpArchiveValidator {
     private val PLUGIN_ID_REGEX = Regex("^[a-z][a-z0-9_]*(\\.[a-z0-9_]+)+$")
     private val PACKAGE_NAME_REGEX = Regex("^(\\*|[a-zA-Z][a-zA-Z0-9_]*(\\.[a-zA-Z0-9_]+)+)$")
     private val CLASS_NAME_REGEX = Regex("^[a-zA-Z_][a-zA-Z0-9_]*(\\.[a-zA-Z_$][a-zA-Z0-9_$]*)+$")
+    private val HOOK_ONLY_PERMISSIONS = setOf("HOOK_TARGET_APP", "DEXKIT")
 
     data class ValidatedArchive(
         val manifest: PluginManifest,
@@ -265,6 +266,23 @@ object SlxpArchiveValidator {
         if (manifest.supportsResolver) {
             if (manifest.resolverEntry.isNullOrBlank() || !CLASS_NAME_REGEX.matches(manifest.resolverEntry)) {
                 return "RESOLVER / HYBRID plugin must declare a valid entries.resolver class"
+            }
+        }
+        if (manifest.kind == PluginKind.RESOLVER) {
+            if (!manifest.appHookEntry.isNullOrBlank()) {
+                return "RESOLVER plugin must not declare entries.appHook"
+            }
+            if (manifest.appHookPolicy != null) {
+                return "RESOLVER plugin must not declare appHookPolicy"
+            }
+            val forbidden = manifest.permissions.filter { it.uppercase(Locale.ROOT) in HOOK_ONLY_PERMISSIONS }
+            if (forbidden.isNotEmpty()) {
+                return "RESOLVER plugin cannot request hook-only permissions: ${forbidden.joinToString(", ")}"
+            }
+        }
+        if (manifest.kind == PluginKind.APP_HOOK) {
+            if (!manifest.resolverEntry.isNullOrBlank()) {
+                return "APP_HOOK plugin must not declare entries.resolver"
             }
         }
         return null

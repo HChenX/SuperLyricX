@@ -44,6 +44,7 @@ import com.hchen.superlyricx.service.config.EngineLyricSource
 import com.hchen.superlyricx.service.config.EngineResolutionState
 import com.hchen.superlyricx.service.config.EngineSettings
 import com.hchen.superlyricx.service.config.EngineStatusSnapshot
+import com.hchen.superlyricx.service.plugin.AppHookAutoHold
 import com.hchen.superlyricx.service.plugin.PluginDispatchGateway
 import com.hchen.superlyricx.service.plugin.PluginResolveOutcome
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -397,6 +398,80 @@ class PluginEngineIntegrationTest {
             assertEquals("com.hchen.slx.bodian", engine.currentStatus().pluginId)
             assertEquals(1, resolved.size)
             assertEquals(EngineLyricSource.PLUGIN, resolved[0].second)
+        } finally {
+            holdScheduler.shutdownNow()
+        }
+    }
+
+    @Test
+    fun pureAppHookAutoHoldSuppressesCoreWithoutResolverAndFallsBackOnTimeout() {
+        val online = CountingOnlineProvider(coreDoc("Fallback Song"))
+        val resolved = mutableListOf<Pair<LyricDoc, EngineLyricSource>>()
+        val holdScheduler = Executors.newSingleThreadScheduledExecutor()
+        try {
+            val gateway = object : PluginDispatchGateway {
+                override fun hasResolverForPackage(packageName: String) = false
+                override fun appHookAutoHoldForPackage(packageName: String) =
+                    if (packageName == "cn.wenyu.bodian") {
+                        AppHookAutoHold(
+                            pluginId = "com.hchen.slx.bodian",
+                            pluginName = "Bodian",
+                            priority = 0,
+                            timeoutMs = 300L,
+                            timeoutPolicy = TimeoutPolicy.FALLBACK_TO_CORE,
+                        )
+                    } else {
+                        null
+                    }
+                override fun resolveTrack(trackEpoch: Long, snapshot: TrackSnapshot): PluginResolveOutcome {
+                    throw AssertionError("Pure APP_HOOK auto-hold must not invoke :plugin resolver IPC")
+                }
+            }
+            val engine = buildEngine(online, gateway = gateway, resolved = resolved, holdScheduler = holdScheduler)
+            engine.onMediaSnapshot(
+                MediaSnapshot(
+                    packageName = "cn.wenyu.bodian",
+                    title = "Song 1",
+                    artist = "Artist 1",
+                    durationMs = 200_000L,
+                    timestampMs = 1_000L,
+                )
+            )
+            // Immediately held without touching online providers
+            assertEquals(EngineResolutionState.PLUGIN_HOLDING, engine.currentStatus().resolutionState)
+            assertEquals(0, online.calls.get())
+
+            // AppHook submits lyric before timeout -> core stays idle
+            assertTrue(
+                engine.onPluginSubmittedLyric(
+                    packageName = "cn.wenyu.bodian",
+                    pluginId = "com.hchen.slx.bodian",
+                    pluginName = "Bodian",
+                    priority = 0,
+                    doc = pluginDoc("Song 1"),
+                    options = SubmitOptions(sourceLabel = "Bodian LRCX"),
+                )
+            )
+            Thread.sleep(420L)
+            assertEquals(0, online.calls.get())
+            assertEquals(EngineResolutionState.MATCHED, engine.currentStatus().resolutionState)
+            assertEquals(EngineLyricSource.PLUGIN, engine.currentStatus().lyricSource)
+
+            // Track switch #2 where AppHook never submits -> falls back cleanly to core after 300ms
+            engine.onMediaSnapshot(
+                MediaSnapshot(
+                    packageName = "cn.wenyu.bodian",
+                    title = "Fallback Song",
+                    artist = "Artist 2",
+                    durationMs = 240_000L,
+                    timestampMs = 5_000L,
+                )
+            )
+            assertEquals(EngineResolutionState.PLUGIN_HOLDING, engine.currentStatus().resolutionState)
+            assertEquals(0, online.calls.get())
+            Thread.sleep(450L)
+            assertEquals(1, online.calls.get())
+            assertEquals(EngineLyricSource.METADATA_ONLINE, engine.currentStatus().lyricSource)
         } finally {
             holdScheduler.shutdownNow()
         }

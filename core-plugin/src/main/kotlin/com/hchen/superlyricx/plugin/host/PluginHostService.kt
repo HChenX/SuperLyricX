@@ -36,7 +36,6 @@ import com.hchen.superlyricx.plugin.api.CoreFetchResult
 import com.hchen.superlyricx.plugin.api.LyricFormatHint
 import com.hchen.superlyricx.plugin.api.LyricResolverPlugin
 import com.hchen.superlyricx.plugin.api.PluginConfig
-import com.hchen.superlyricx.plugin.api.PluginDexKitProvider
 import com.hchen.superlyricx.plugin.api.PluginHttpClient
 import com.hchen.superlyricx.plugin.api.PluginLogger
 import com.hchen.superlyricx.plugin.api.PluginLyricDoc
@@ -48,7 +47,6 @@ import com.hchen.superlyricx.plugin.api.TrackResolveContext
 import com.hchen.superlyricx.plugin.api.TrackSnapshot
 import com.hchen.superlyricx.plugin.bridge.AndroidPluginLogger
 import com.hchen.superlyricx.plugin.bridge.KernelPluginLyricParser
-import com.hchen.superlyricx.plugin.bridge.LazyDexKitProvider
 import com.hchen.superlyricx.plugin.bridge.OkHttpPluginHttpClient
 import com.hchen.superlyricx.plugin.bridge.PrefsPluginConfig
 import com.hchen.superlyricx.plugin.fault.PluginCircuitBreaker
@@ -206,9 +204,6 @@ class PluginHostService : Service() {
         val configPrefs = {
             getSharedPreferences(PluginIpcProtocol.PLUGIN_CONFIG_PREFS_NAME, Context.MODE_PRIVATE)
         }
-        val dexCachePrefs = {
-            getSharedPreferences(DEX_CACHE_PREFS_NAME, Context.MODE_PRIVATE)
-        }
 
         for (record in records) {
             val id = record.manifest.id
@@ -233,14 +228,12 @@ class PluginHostService : Service() {
                 val instance = clazz.getDeclaredConstructor().newInstance() as LyricResolverPlugin
                 val config = PrefsPluginConfig(id, configPrefs, writable = true)
                 val logger = AndroidPluginLogger(id)
-                val dexKit = LazyDexKitProvider(id, dexCachePrefs)
                 val facade = RemoteCoreEngineFacade(id) { latestCoreCallback }
                 val ctx = object : ResolverPluginContext {
                     override val pluginId: String = id
                     override val hostVersionCode: Int = hostVersionCode
                     override val http: PluginHttpClient = httpClient
                     override val parser: PluginLyricParser = KernelPluginLyricParser
-                    override val dexKit: PluginDexKitProvider = dexKit
                     override val config: PluginConfig = config
                     override val logger: PluginLogger = logger
                     override val core: CoreEngineFacade = facade
@@ -513,7 +506,6 @@ class PluginHostService : Service() {
 
     companion object {
         private const val TAG = "SLX-PluginHost"
-        private const val DEX_CACHE_PREFS_NAME = "superlyricx_plugin_dexcache"
         private const val PER_PLUGIN_TIMEOUT_MS = 8_000L
     }
 }

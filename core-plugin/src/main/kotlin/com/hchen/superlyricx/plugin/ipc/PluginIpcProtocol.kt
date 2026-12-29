@@ -66,5 +66,6 @@ object PluginIpcProtocol {
         const val WITHDRAW_LYRIC = 6
         const val HOLD_TRACK = 7
         const val RELEASE_TO_CORE = 8
+        const val SET_AUTO_HOLD_POLICY = 9
     }
 }

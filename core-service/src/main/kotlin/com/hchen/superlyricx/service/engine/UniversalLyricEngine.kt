@@ -689,7 +689,25 @@ class UniversalLyricEngine @JvmOverloads constructor(
     private fun triggerResolution(trackEpoch: Long, cleaned: CleanedMetadata, artHash: Long) {
         val pkg = cleaned.packageName
         val gateway = pluginGateway
-        if (gateway != null && gateway.hasResolverForPackage(pkg)) {
+        val autoHold = gateway?.appHookAutoHoldForPackage(pkg)
+        val hasResolver = gateway != null && gateway.hasResolverForPackage(pkg)
+
+        // Pure APP_HOOK auto-hold (or an APP_HOOK with higher priority than matching resolvers):
+        // hold core online/audio resolution immediately in system_server with zero :plugin IPC.
+        if (autoHold != null && (!hasResolver || autoHold.priority < gateway.highestResolverPriorityForPackage(pkg))) {
+            onPluginHoldTrack(
+                packageName = pkg,
+                pluginId = autoHold.pluginId,
+                pluginName = autoHold.pluginName,
+                priority = autoHold.priority,
+                timeoutMs = autoHold.timeoutMs,
+                timeoutPolicy = autoHold.timeoutPolicy,
+                expectedTrackEpoch = trackEpoch,
+            )
+            return
+        }
+
+        if (hasResolver) {
             val trackSnap = currentTrackSnapshot()
             if (trackSnap != null) {
                 publishStatus(
@@ -751,7 +769,20 @@ class UniversalLyricEngine @JvmOverloads constructor(
                             val effective = applyTrackOverride(cleaned, res.overrideTrack)
                             latestCleaned = effective
                             if (activePluginOwnerId == null) {
-                                runBuiltInResolution(trackEpoch, effective, artHash)
+                                val fallbackHold = gateway.appHookAutoHoldForPackage(pkg)
+                                if (fallbackHold != null) {
+                                    onPluginHoldTrack(
+                                        packageName = pkg,
+                                        pluginId = fallbackHold.pluginId,
+                                        pluginName = fallbackHold.pluginName,
+                                        priority = fallbackHold.priority,
+                                        timeoutMs = fallbackHold.timeoutMs,
+                                        timeoutPolicy = fallbackHold.timeoutPolicy,
+                                        expectedTrackEpoch = trackEpoch,
+                                    )
+                                } else {
+                                    runBuiltInResolution(trackEpoch, effective, artHash)
+                                }
                             }
                         }
                     }

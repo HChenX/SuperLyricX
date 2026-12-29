@@ -384,5 +384,31 @@ object AppHookPluginLoader {
                 reply.recycle()
             }
         }
+
+        override fun setAutoHoldPolicy(
+            packageName: String,
+            enabled: Boolean,
+            timeoutMs: Long,
+            timeoutPolicy: TimeoutPolicy,
+        ): Boolean {
+            val b = getBridgeBinder() ?: return false
+            val data = Parcel.obtain()
+            val reply = Parcel.obtain()
+            return try {
+                data.writeString(pluginId)
+                data.writeString(packageName)
+                data.writeInt(if (enabled) 1 else 0)
+                data.writeLong(timeoutMs.coerceIn(300L, 30_000L))
+                data.writeString(timeoutPolicy.name)
+                if (!b.transact(AppBridgeTx.SET_AUTO_HOLD_POLICY, data, reply, 0)) return false
+                reply.readException()
+                reply.readInt() == 1
+            } catch (_: Throwable) {
+                false
+            } finally {
+                data.recycle()
+                reply.recycle()
+            }
+        }
     }
 }

@@ -33,7 +33,6 @@ interface ResolverPluginContext {
     val hostVersionCode: Int
     val http: PluginHttpClient
     val parser: PluginLyricParser
-    val dexKit: PluginDexKitProvider
     val config: PluginConfig
     val logger: PluginLogger
     val core: CoreEngineFacade

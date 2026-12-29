@@ -22,6 +22,7 @@
 package com.hchen.superlyricx.plugin.format
 
 import com.hchen.superlyricx.plugin.api.PluginApiConstants
+import com.hchen.superlyricx.plugin.api.TimeoutPolicy
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -29,6 +30,37 @@ enum class PluginKind {
     APP_HOOK,
     RESOLVER,
     HYBRID,
+}
+
+/**
+ * Optional declarative track-switch hold policy for `APP_HOOK` / `HYBRID` plugins.
+ * Allows pure `APP_HOOK` plugins to suppress SuperLyricX's built-in online/audio resolution
+ * immediately on track switch without needing a companion `RESOLVER` class or `:plugin` IPC.
+ */
+data class AppHookPolicy(
+    val holdOnTrackSwitch: Boolean = false,
+    val holdTimeoutMs: Long = 3_500L,
+    val timeoutPolicy: TimeoutPolicy = TimeoutPolicy.FALLBACK_TO_CORE,
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("holdOnTrackSwitch", holdOnTrackSwitch)
+        put("holdTimeoutMs", holdTimeoutMs.coerceIn(300L, 30_000L))
+        put("timeoutPolicy", timeoutPolicy.name)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject?): AppHookPolicy? {
+            if (obj == null) return null
+            val policyRaw = obj.optString("timeoutPolicy", TimeoutPolicy.FALLBACK_TO_CORE.name).uppercase()
+            val policy = runCatching { TimeoutPolicy.valueOf(policyRaw) }
+                .getOrDefault(TimeoutPolicy.FALLBACK_TO_CORE)
+            return AppHookPolicy(
+                holdOnTrackSwitch = obj.optBoolean("holdOnTrackSwitch", false),
+                holdTimeoutMs = obj.optLong("holdTimeoutMs", 3_500L).coerceIn(300L, 30_000L),
+                timeoutPolicy = policy,
+            )
+        }
+    }
 }
 
 enum class PluginSettingType {
@@ -117,6 +149,7 @@ data class PluginManifest(
     val targetPackages: List<String> = emptyList(),
     val appHookEntry: String? = null,
     val resolverEntry: String? = null,
+    val appHookPolicy: AppHookPolicy? = null,
     val permissions: List<String> = emptyList(),
     val settingsSchema: List<PluginSettingSchema> = emptyList(),
 ) {
@@ -149,6 +182,7 @@ data class PluginManifest(
                 if (!resolverEntry.isNullOrBlank()) put("resolver", resolverEntry)
             },
         )
+        if (appHookPolicy != null) put("appHookPolicy", appHookPolicy.toJson())
         put("permissions", JSONArray().apply { permissions.forEach(::put) })
         put("settingsSchema", JSONArray().apply { settingsSchema.forEach { put(it.toJson()) } })
     }
@@ -202,6 +236,7 @@ data class PluginManifest(
                 targetPackages = pkgs,
                 appHookEntry = entriesObj?.optString("appHook", "")?.trim()?.takeIf { it.isNotEmpty() },
                 resolverEntry = entriesObj?.optString("resolver", "")?.trim()?.takeIf { it.isNotEmpty() },
+                appHookPolicy = AppHookPolicy.fromJson(obj.optJSONObject("appHookPolicy")),
                 permissions = perms,
                 settingsSchema = settings,
             )

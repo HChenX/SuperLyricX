@@ -236,4 +236,18 @@ interface AppPluginBridge : CoreEngineFacade {
         packageName: String,
         overrideTrack: TrackOverride? = null,
     ): Boolean
+
+    /**
+     * Dynamically configures whether SuperLyricX should automatically hold its built-in
+     * online/audio pipeline on every track switch for [packageName] while waiting for this
+     * `APP_HOOK` plugin to submit lyrics, without requiring a companion `RESOLVER` class.
+     *
+     * Overrides any static `appHookPolicy` declared in `manifest.json` for this process session.
+     */
+    fun setAutoHoldPolicy(
+        packageName: String,
+        enabled: Boolean,
+        timeoutMs: Long = 3_500L,
+        timeoutPolicy: TimeoutPolicy = TimeoutPolicy.FALLBACK_TO_CORE,
+    ): Boolean
 }

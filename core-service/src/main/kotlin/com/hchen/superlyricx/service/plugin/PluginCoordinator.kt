@@ -40,6 +40,7 @@ import com.hchen.superlyricx.plugin.api.SubmitOptions
 import com.hchen.superlyricx.plugin.api.TimeoutPolicy
 import com.hchen.superlyricx.plugin.api.TrackOverride
 import com.hchen.superlyricx.plugin.api.TrackSnapshot
+import com.hchen.superlyricx.plugin.format.AppHookPolicy
 import com.hchen.superlyricx.plugin.format.InstalledPluginRecord
 import com.hchen.superlyricx.plugin.ipc.PluginIpcProtocol
 import com.hchen.superlyricx.plugin.ipc.PluginIpcProtocol.AppBridgeTx
@@ -48,6 +49,7 @@ import com.hchen.superlyricx.plugin.ipc.PluginIpcProtocol.HostServiceTx
 import com.hchen.superlyricx.service.config.SlxLog
 import com.hchen.superlyricx.service.core.AccessPolicy
 import com.hchen.superlyricx.service.engine.UniversalLyricEngine
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -56,8 +58,18 @@ import java.util.concurrent.atomic.AtomicReference
  * Pure Kotlin gateway interface bridging [UniversalLyricEngine] to the plugin subsystem.
  * Easily fakeable in pure JVM unit tests.
  */
+data class AppHookAutoHold(
+    val pluginId: String,
+    val pluginName: String,
+    val priority: Int,
+    val timeoutMs: Long,
+    val timeoutPolicy: TimeoutPolicy,
+)
+
 interface PluginDispatchGateway {
     fun hasResolverForPackage(packageName: String): Boolean
+    fun highestResolverPriorityForPackage(packageName: String): Int = Int.MAX_VALUE
+    fun appHookAutoHoldForPackage(packageName: String): AppHookAutoHold? = null
     fun resolveTrack(trackEpoch: Long, snapshot: TrackSnapshot): PluginResolveOutcome
     fun notifyPlaybackState(snapshot: TrackSnapshot) {}
     fun priorityOf(pluginId: String): Int = Int.MAX_VALUE
@@ -91,7 +103,12 @@ class PluginCoordinator(
     private var enabledResolvers: List<InstalledPluginRecord> = emptyList()
 
     @Volatile
+    private var enabledAppHooks: List<InstalledPluginRecord> = emptyList()
+
+    @Volatile
     private var enabledAppHookPackages: Set<String> = emptySet()
+
+    private val runtimeAutoHoldOverrides = ConcurrentHashMap<Pair<String, String>, AppHookPolicy>()
 
     @Volatile
     private var rawRegistryJson: String = ""
@@ -355,6 +372,31 @@ class PluginCoordinator(
                     true
                 }
 
+                AppBridgeTx.SET_AUTO_HOLD_POLICY -> {
+                    val pluginId = data.readString().orEmpty()
+                    val pkg = data.readString().orEmpty()
+                    val enabled = data.readInt() == 1
+                    val timeoutMs = data.readLong().coerceIn(300L, 30_000L)
+                    val policy = runCatching {
+                        TimeoutPolicy.valueOf(data.readString().orEmpty())
+                    }.getOrDefault(TimeoutPolicy.FALLBACK_TO_CORE)
+                    val ok = isAuthorizedAppHookCaller(callingUid, pluginId, pkg)
+                    if (ok) {
+                        runtimeAutoHoldOverrides[pluginId to pkg] = AppHookPolicy(
+                            holdOnTrackSwitch = enabled,
+                            holdTimeoutMs = timeoutMs,
+                            timeoutPolicy = policy,
+                        )
+                        SlxLog.d(
+                            TAG,
+                            "Updated APP_HOOK auto-hold for $pluginId/$pkg: enabled=$enabled timeout=${timeoutMs}ms policy=$policy",
+                        )
+                    }
+                    reply?.writeNoException()
+                    reply?.writeInt(if (ok) 1 else 0)
+                    true
+                }
+
                 else -> super.onTransact(code, data, reply, flags)
             }
         }
@@ -374,21 +416,28 @@ class PluginCoordinator(
         val all = InstalledPluginRecord.decodeList(json)
         val byId = LinkedHashMap<String, InstalledPluginRecord>(all.size)
         val resolvers = ArrayList<InstalledPluginRecord>()
+        val appHooks = ArrayList<InstalledPluginRecord>()
         val hookPkgs = HashSet<String>()
+        val activeHookIds = HashSet<String>()
 
         for (rec in all) {
             byId[rec.manifest.id] = rec
             if (!rec.enabled) continue
             if (rec.manifest.supportsResolver) resolvers.add(rec)
             if (rec.manifest.supportsAppHook) {
+                appHooks.add(rec)
+                activeHookIds.add(rec.manifest.id)
                 for (pkg in rec.manifest.targetPackages) {
                     if (pkg != "*") hookPkgs.add(pkg)
                 }
             }
         }
         resolvers.sortBy { it.priority }
+        appHooks.sortBy { it.priority }
+        runtimeAutoHoldOverrides.keys.retainAll { (pluginId, _) -> pluginId in activeHookIds }
         recordsById = byId
         enabledResolvers = resolvers
+        enabledAppHooks = appHooks
         enabledAppHookPackages = hookPkgs
 
         SlxLog.i(
@@ -420,6 +469,35 @@ class PluginCoordinator(
         val resolvers = enabledResolvers
         if (resolvers.isEmpty()) return false
         return resolvers.any { it.manifest.matchesPackage(packageName) }
+    }
+
+    override fun highestResolverPriorityForPackage(packageName: String): Int {
+        val resolvers = enabledResolvers
+        for (rec in resolvers) {
+            if (rec.manifest.matchesPackage(packageName)) return rec.priority
+        }
+        return Int.MAX_VALUE
+    }
+
+    override fun appHookAutoHoldForPackage(packageName: String): AppHookAutoHold? {
+        val hooks = enabledAppHooks
+        if (hooks.isEmpty()) return null
+        for (rec in hooks) {
+            if (!rec.manifest.targetPackages.contains(packageName)) continue
+            val policy = runtimeAutoHoldOverrides[rec.manifest.id to packageName]
+                ?: rec.manifest.appHookPolicy
+                ?: continue
+            if (policy.holdOnTrackSwitch) {
+                return AppHookAutoHold(
+                    pluginId = rec.manifest.id,
+                    pluginName = rec.manifest.name,
+                    priority = rec.priority,
+                    timeoutMs = policy.holdTimeoutMs.coerceIn(300L, 30_000L),
+                    timeoutPolicy = policy.timeoutPolicy,
+                )
+            }
+        }
+        return null
     }
 
     override fun priorityOf(pluginId: String): Int =
