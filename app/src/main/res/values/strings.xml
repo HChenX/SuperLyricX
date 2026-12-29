@@ -210,7 +210,8 @@
     <string name="plugins_install">Install</string>
     <string name="plugins_update">Update</string>
     <string name="plugins_installed_badge">Installed</string>
-    <string name="plugins_verifying_short">Verify</string>
+    <string name="plugins_connecting_short">Connect</string>
+    <string name="plugins_verifying_short">Install…</string>
     <string name="plugins_install_success">Installed %1$s</string>
     <string name="plugins_install_failed">Install failed: %1$s</string>
     <string name="plugins_enable_plugin">Enable Plugin</string>

@@ -28,7 +28,11 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -48,8 +52,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -82,7 +84,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -479,89 +483,109 @@ fun PluginsLayout(
         }
     }
 
+    var cachedPendingInstall by remember { mutableStateOf<PendingPluginInstall?>(null) }
     val pendingInstall = uiState.pendingInstall
-    if (pendingInstall != null) {
-        PluginRiskConfirmDialog(
-            pending = pendingInstall,
-            viewModel = viewModel,
-            backdrop = glassBackdrop,
-            onDismiss = { viewModel.dismissPendingInstall() },
-            onConfirm = {
-                viewModel.confirmPendingInstall { ok, info ->
-                    val msg = if (ok) {
-                        context.getString(R.string.plugins_install_success, info)
-                    } else {
-                        context.getString(R.string.plugins_install_failed, info)
-                    }
-                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+    if (pendingInstall != null) cachedPendingInstall = pendingInstall
+    PluginRiskConfirmDialog(
+        show = pendingInstall != null,
+        pending = cachedPendingInstall,
+        viewModel = viewModel,
+        backdrop = glassBackdrop,
+        onDismiss = { viewModel.dismissPendingInstall() },
+        onConfirm = {
+            viewModel.confirmPendingInstall { ok, info ->
+                val msg = if (ok) {
+                    context.getString(R.string.plugins_install_success, info)
+                } else {
+                    context.getString(R.string.plugins_install_failed, info)
                 }
-            },
-        )
-    }
+                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+            }
+        },
+    )
 
+    var cachedScopePrompt by remember { mutableStateOf<PendingScopePrompt?>(null) }
     val pendingScopePrompt = uiState.pendingScopePrompt
-    if (pendingScopePrompt != null) {
-        ScopeRequestConfirmDialog(
-            prompt = pendingScopePrompt,
-            backdrop = glassBackdrop,
-            onDismiss = { viewModel.dismissScopePrompt() },
-            onConfirm = {
-                viewModel.confirmScopePrompt { ok, info ->
-                    val msg = if (ok) {
-                        context.getString(R.string.plugins_scope_requested)
-                    } else {
-                        context.getString(R.string.plugins_scope_failed, info)
-                    }
-                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+    if (pendingScopePrompt != null) cachedScopePrompt = pendingScopePrompt
+    ScopeRequestConfirmDialog(
+        show = pendingScopePrompt != null,
+        prompt = cachedScopePrompt,
+        backdrop = glassBackdrop,
+        onDismiss = { viewModel.dismissScopePrompt() },
+        onConfirm = {
+            viewModel.confirmScopePrompt { ok, info ->
+                val msg = if (ok) {
+                    context.getString(R.string.plugins_scope_requested)
+                } else {
+                    context.getString(R.string.plugins_scope_failed, info)
                 }
-            },
-        )
-    }
+                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+            }
+        },
+    )
 
+    var cachedConflictEnable by remember { mutableStateOf<PendingConflictEnablePrompt?>(null) }
     val pendingConflictEnable = uiState.pendingConflictEnable
-    if (pendingConflictEnable != null) {
-        ConflictEnableConfirmDialog(
-            prompt = pendingConflictEnable,
-            backdrop = glassBackdrop,
-            onDismiss = { viewModel.dismissConflictEnablePrompt() },
-            onConfirm = { viewModel.confirmConflictEnable() },
-        )
-    }
+    if (pendingConflictEnable != null) cachedConflictEnable = pendingConflictEnable
+    ConflictEnableConfirmDialog(
+        show = pendingConflictEnable != null,
+        prompt = cachedConflictEnable,
+        backdrop = glassBackdrop,
+        onDismiss = { viewModel.dismissConflictEnablePrompt() },
+        onConfirm = { viewModel.confirmConflictEnable() },
+    )
 
     val currentDetailIndex = selectedDetailPluginId?.let { id ->
         uiState.installed.indexOfFirst { it.manifest.id == id }.takeIf { it >= 0 }
     }
     val currentDetail = currentDetailIndex?.let { uiState.installed[it] }
+    var cachedDetailRecord by remember { mutableStateOf<InstalledPluginRecord?>(null) }
+    var cachedDetailRank by remember { mutableIntStateOf(0) }
+    var cachedDetailTotal by remember { mutableIntStateOf(0) }
+    var cachedDetailRuntime by remember { mutableStateOf<PluginRuntimeState?>(null) }
+    var cachedDetailConflicts by remember {
+        mutableStateOf<List<ScopeConflictDetector.ScopeConflict>>(emptyList())
+    }
     if (currentDetail != null) {
-        PluginDetailBottomSheet(
-            record = currentDetail,
-            rankIndex = currentDetailIndex,
-            totalInstalledCount = uiState.installed.size,
-            runtimeState = uiState.runtimeStates[currentDetail.manifest.id],
-            activeScope = uiState.activeScope,
-            conflicts = uiState.conflictsByPluginId[currentDetail.manifest.id].orEmpty(),
-            viewModel = viewModel,
-            backdrop = glassBackdrop,
-            onDismiss = { selectedDetailPluginId = null },
-            onRequestUninstall = { pendingUninstallPlugin = currentDetail },
-        )
+        cachedDetailRecord = currentDetail
+        cachedDetailRank = currentDetailIndex
+        cachedDetailTotal = uiState.installed.size
+        cachedDetailRuntime = uiState.runtimeStates[currentDetail.manifest.id]
+        cachedDetailConflicts = uiState.conflictsByPluginId[currentDetail.manifest.id].orEmpty()
     }
+    PluginDetailBottomSheet(
+        show = currentDetail != null,
+        record = cachedDetailRecord,
+        rankIndex = cachedDetailRank,
+        totalInstalledCount = cachedDetailTotal,
+        runtimeState = cachedDetailRuntime,
+        activeScope = uiState.activeScope,
+        conflicts = cachedDetailConflicts,
+        viewModel = viewModel,
+        backdrop = glassBackdrop,
+        onDismiss = { selectedDetailPluginId = null },
+        onRequestUninstall = {
+            cachedDetailRecord?.let { pendingUninstallPlugin = it }
+        },
+    )
 
+    var cachedUninstallTarget by remember { mutableStateOf<InstalledPluginRecord?>(null) }
     val uninstallTarget = pendingUninstallPlugin
-    if (uninstallTarget != null) {
-        UninstallConfirmDialog(
-            record = uninstallTarget,
-            backdrop = glassBackdrop,
-            onDismiss = { pendingUninstallPlugin = null },
-            onConfirm = {
-                pendingUninstallPlugin = null
-                selectedDetailPluginId = null
-                viewModel.uninstallPlugin(uninstallTarget.manifest.id) { removed, retained ->
-                    showScopeCleanupToasts(context, removed, retained)
-                }
-            },
-        )
-    }
+    if (uninstallTarget != null) cachedUninstallTarget = uninstallTarget
+    UninstallConfirmDialog(
+        show = uninstallTarget != null,
+        record = cachedUninstallTarget,
+        backdrop = glassBackdrop,
+        onDismiss = { pendingUninstallPlugin = null },
+        onConfirm = {
+            val target = pendingUninstallPlugin ?: cachedUninstallTarget ?: return@UninstallConfirmDialog
+            pendingUninstallPlugin = null
+            selectedDetailPluginId = null
+            viewModel.uninstallPlugin(target.manifest.id) { removed, retained ->
+                showScopeCleanupToasts(context, removed, retained)
+            }
+        },
+    )
 
     RegistryUrlDialog(
         show = showRegistryDialog,
@@ -1023,41 +1047,95 @@ private fun StoreInstallActionButton(
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(10.dp)
+    val buttonModifier = Modifier
+        .width(78.dp)
+        .height(32.dp)
+        .clip(shape)
+
     if (installProgress != null) {
+        if (installProgress.stage == PluginInstallStage.CONNECTING) {
+            val pulseTransition = rememberInfiniteTransition(label = "pluginConnectPulse")
+            val trackAlpha by pulseTransition.animateFloat(
+                initialValue = 0.10f,
+                targetValue = 0.22f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 700),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+                label = "pluginConnectTrackAlpha",
+            )
+            Box(
+                modifier = buttonModifier.background(colorScheme.primary.copy(alpha = trackAlpha)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = stringResource(R.string.plugins_connecting_short),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colorScheme.primary,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+            return
+        }
+
+        val targetFraction = if (installProgress.stage == PluginInstallStage.VERIFYING) {
+            1f
+        } else {
+            installProgress.progress.coerceIn(0f, 1f)
+        }
         val animatedProgress by animateFloatAsState(
-            targetValue = installProgress.progress.coerceIn(0.05f, 1f),
-            animationSpec = tween(durationMillis = 180),
+            targetValue = targetFraction,
+            animationSpec = tween(durationMillis = 160),
             label = "pluginInstallProgress",
         )
         val label = when (installProgress.stage) {
-            PluginInstallStage.DOWNLOADING -> "${(animatedProgress * 100f).roundToInt().coerceIn(1, 99)}%"
+            PluginInstallStage.DOWNLOADING -> "${(animatedProgress * 100f).roundToInt().coerceIn(0, 100)}%"
             PluginInstallStage.VERIFYING -> stringResource(R.string.plugins_verifying_short)
+            PluginInstallStage.CONNECTING -> stringResource(R.string.plugins_connecting_short)
         }
-        val textColor = if (animatedProgress >= 0.52f) colorScheme.onPrimary else colorScheme.primary
+        // Dual-layer clipped text inside a fixed-width pill: pixels over the primary fill are
+        // always crisp onPrimary, and pixels over the light track are always crisp primary.
         Box(
-            modifier = Modifier
-                .defaultMinSize(minWidth = 68.dp)
-                .height(32.dp)
-                .clip(shape)
-                .background(colorScheme.primary.copy(alpha = 0.14f)),
+            modifier = buttonModifier,
             contentAlignment = Alignment.Center,
         ) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .fillMaxHeight()
-                    .fillMaxWidth(animatedProgress)
+                    .matchParentSize()
+                    .background(colorScheme.primary.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = label,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colorScheme.primary,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .drawWithContent {
+                        clipRect(right = size.width * animatedProgress) {
+                            this@drawWithContent.drawContent()
+                        }
+                    }
                     .background(colorScheme.primary),
-            )
-            Text(
-                text = label,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = textColor,
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier.padding(horizontal = 12.dp),
-            )
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = label,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colorScheme.onPrimary,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
         }
         return
     }
@@ -1069,13 +1147,9 @@ private fun StoreInstallActionButton(
         else -> stringResource(R.string.plugins_installed_badge)
     }
     Box(
-        modifier = Modifier
-            .defaultMinSize(minWidth = 68.dp)
-            .height(32.dp)
-            .clip(shape)
+        modifier = buttonModifier
             .background(if (canInstall) colorScheme.primary else colorScheme.surfaceContainerHigh)
-            .clickable(enabled = canInstall, onClick = onClick)
-            .padding(horizontal = 14.dp),
+            .clickable(enabled = canInstall, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -1091,44 +1165,45 @@ private fun StoreInstallActionButton(
 
 @Composable
 private fun PluginRiskConfirmDialog(
-    pending: PendingPluginInstall,
+    show: Boolean,
+    pending: PendingPluginInstall?,
     viewModel: PluginViewModel,
     backdrop: Backdrop?,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
-    val (name, id, version, author, kind, targets, perms, sha, conflicts) = when (pending) {
-        is PendingPluginInstall.FromStore -> MetaTuple(
-            pending.item.name,
-            pending.item.id,
-            pending.item.version,
-            pending.item.author,
-            pending.item.kind,
-            pending.item.targetPackages,
-            pending.item.permissions,
-            pending.item.sha256,
-            pending.conflicts,
-        )
-        is PendingPluginInstall.FromLocalFile -> MetaTuple(
-            pending.manifest.name,
-            pending.manifest.id,
-            pending.manifest.version,
-            pending.manifest.author,
-            pending.manifest.kind,
-            pending.manifest.targetPackages,
-            pending.manifest.permissions,
-            pending.sha256,
-            pending.conflicts,
-        )
-    }
-
     GlassDialog(
-        show = true,
+        show = show && pending != null,
         backdrop = backdrop,
         title = stringResource(R.string.plugins_risk_dialog_title),
         onDismissRequest = onDismiss,
     ) {
+        if (pending == null) return@GlassDialog
+        val (name, id, version, author, kind, targets, perms, sha, conflicts) = when (pending) {
+            is PendingPluginInstall.FromStore -> MetaTuple(
+                pending.item.name,
+                pending.item.id,
+                pending.item.version,
+                pending.item.author,
+                pending.item.kind,
+                pending.item.targetPackages,
+                pending.item.permissions,
+                pending.item.sha256,
+                pending.conflicts,
+            )
+            is PendingPluginInstall.FromLocalFile -> MetaTuple(
+                pending.manifest.name,
+                pending.manifest.id,
+                pending.manifest.version,
+                pending.manifest.author,
+                pending.manifest.kind,
+                pending.manifest.targetPackages,
+                pending.manifest.permissions,
+                pending.sha256,
+                pending.conflicts,
+            )
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1260,7 +1335,8 @@ private fun PluginRiskConfirmDialog(
 @Composable
 @SuppressLint("LocalContextGetResourceValueCall")
 private fun PluginDetailBottomSheet(
-    record: InstalledPluginRecord,
+    show: Boolean,
+    record: InstalledPluginRecord?,
     rankIndex: Int,
     totalInstalledCount: Int,
     runtimeState: PluginRuntimeState?,
@@ -1273,19 +1349,15 @@ private fun PluginDetailBottomSheet(
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
-    val manifest = record.manifest
-    val concreteTargets = manifest.targetPackages.filter { it != "*" }
-    val missingScope = manifest.supportsAppHook && concreteTargets.any { it !in activeScope }
-    val (statusText, statusBg, statusFg) = statusBadgeColors(record, runtimeState, missingScope)
     val closeIcon = remember { MiuixIcons.Symbol.Close1.toImageVector(defaultSize = 22.dp) }
     val okIcon = remember { MiuixIcons.Symbol.Ok.toImageVector(defaultSize = 22.dp) }
     val sheetCardColors = CardDefaults.defaultColors(color = colorScheme.surfaceContainer)
 
     GlassBottomSheet(
-        show = true,
+        show = show && record != null,
         onDismissRequest = onDismiss,
         backdrop = backdrop,
-        title = manifest.name,
+        title = record?.manifest?.name.orEmpty(),
         enableNestedScroll = true,
         progressiveBlur = backdrop != null,
         startAction = {
@@ -1311,6 +1383,11 @@ private fun PluginDetailBottomSheet(
             }
         },
     ) { contentPadding ->
+        if (record == null) return@GlassBottomSheet
+        val manifest = record.manifest
+        val concreteTargets = manifest.targetPackages.filter { it != "*" }
+        val missingScope = manifest.supportsAppHook && concreteTargets.any { it !in activeScope }
+        val (statusText, statusBg, statusFg) = statusBadgeColors(record, runtimeState, missingScope)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1600,12 +1677,7 @@ private fun PluginMetadataFields(
             value = kindLabel(kind),
             monospace = false,
         )
-        InfoKeyValueRow(
-            label = stringResource(R.string.plugins_targets),
-            value = targets.takeIf { it.isNotEmpty() }?.joinToString(", ")
-                ?: stringResource(R.string.plugins_any_app),
-            monospace = true,
-        )
+        TargetAppsSection(targets = targets)
         if (permissions.isNotEmpty()) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -1658,6 +1730,47 @@ private fun PluginMetadataFields(
                     color = colorScheme.onSurface,
                     lineHeight = 16.sp,
                 )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TargetAppsSection(
+    targets: List<String>,
+) {
+    val displayTargets = targets.takeIf { it.isNotEmpty() }
+        ?: listOf(stringResource(R.string.plugins_any_app))
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.plugins_targets),
+            fontSize = 12.sp,
+            color = colorScheme.onSurfaceVariantSummary,
+        )
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            for (pkg in displayTargets) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(colorScheme.surfaceContainerHigh)
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = pkg,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = colorScheme.onSurface,
+                        lineHeight = 15.sp,
+                    )
+                }
             }
         }
     }
@@ -1859,18 +1972,20 @@ private fun RegistryUrlDialog(
 
 @Composable
 private fun ScopeRequestConfirmDialog(
-    prompt: PendingScopePrompt,
+    show: Boolean,
+    prompt: PendingScopePrompt?,
     backdrop: Backdrop?,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
     GlassDialog(
-        show = true,
+        show = show && prompt != null,
         backdrop = backdrop,
         title = stringResource(R.string.plugins_scope_prompt_title),
         onDismissRequest = onDismiss,
     ) {
+        if (prompt == null) return@GlassDialog
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1892,11 +2007,7 @@ private fun ScopeRequestConfirmDialog(
                         .fillMaxWidth()
                         .padding(12.dp),
                 ) {
-                    InfoKeyValueRow(
-                        label = stringResource(R.string.plugins_targets),
-                        value = prompt.missingPackages.joinToString(", "),
-                        monospace = true,
-                    )
+                    TargetAppsSection(targets = prompt.missingPackages)
                 }
             }
             Row(
@@ -1930,18 +2041,20 @@ private fun ScopeRequestConfirmDialog(
 
 @Composable
 private fun ConflictEnableConfirmDialog(
-    prompt: PendingConflictEnablePrompt,
+    show: Boolean,
+    prompt: PendingConflictEnablePrompt?,
     backdrop: Backdrop?,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
     GlassDialog(
-        show = true,
+        show = show && prompt != null,
         backdrop = backdrop,
         title = stringResource(R.string.plugins_conflict_title),
         onDismissRequest = onDismiss,
     ) {
+        if (prompt == null) return@GlassDialog
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -1985,18 +2098,20 @@ private fun ConflictEnableConfirmDialog(
 
 @Composable
 private fun UninstallConfirmDialog(
-    record: InstalledPluginRecord,
+    show: Boolean,
+    record: InstalledPluginRecord?,
     backdrop: Backdrop?,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
     GlassDialog(
-        show = true,
+        show = show && record != null,
         backdrop = backdrop,
         title = stringResource(R.string.plugins_uninstall_confirm_title),
         onDismissRequest = onDismiss,
     ) {
+        if (record == null) return@GlassDialog
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(14.dp),

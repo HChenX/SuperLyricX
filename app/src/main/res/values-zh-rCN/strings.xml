@@ -208,7 +208,8 @@
     <string name="plugins_install">安装</string>
     <string name="plugins_update">更新</string>
     <string name="plugins_installed_badge">已安装</string>
-    <string name="plugins_verifying_short">校验中</string>
+    <string name="plugins_connecting_short">连接中</string>
+    <string name="plugins_verifying_short">安装中</string>
     <string name="plugins_install_success">已安装 %1$s</string>
     <string name="plugins_install_failed">安装失败：%1$s</string>
     <string name="plugins_enable_plugin">启用插件</string>

@@ -72,6 +72,7 @@ data class PendingConflictEnablePrompt(
 )
 
 enum class PluginInstallStage {
+    CONNECTING,
     DOWNLOADING,
     VERIFYING,
 }
@@ -251,7 +252,7 @@ class PluginViewModel(
             return
         }
         val initialStage = if (pending is PendingPluginInstall.FromStore) {
-            PluginInstallStage.DOWNLOADING
+            PluginInstallStage.CONNECTING
         } else {
             PluginInstallStage.VERIFYING
         }
@@ -259,7 +260,7 @@ class PluginViewModel(
             pendingInstall = null,
             installingPlugins = _state.value.installingPlugins + (
                 targetId to PluginInstallProgress(
-                    progress = if (initialStage == PluginInstallStage.DOWNLOADING) 0.05f else 0.75f,
+                    progress = if (initialStage == PluginInstallStage.VERIFYING) 1f else 0f,
                     stage = initialStage,
                 )
             ),
@@ -272,13 +273,19 @@ class PluginViewModel(
                         is PendingPluginInstall.FromStore -> {
                             val needsScope = pending.item.kind != PluginKind.RESOLVER &&
                                 pending.item.targetPackages.any { it != "*" && it !in currentScope }
-                            val downloaded = storeRepo.downloadPluginArchive(pending.item) { p ->
-                                updateInstallProgress(targetId, (p * 0.84f).coerceIn(0.05f, 0.84f), PluginInstallStage.DOWNLOADING)
-                            }
+                            val downloaded = storeRepo.downloadPluginArchive(
+                                item = pending.item,
+                                onConnecting = {
+                                    updateInstallProgress(targetId, 0f, PluginInstallStage.CONNECTING)
+                                },
+                                onProgress = { p ->
+                                    updateInstallProgress(targetId, p.coerceIn(0f, 1f), PluginInstallStage.DOWNLOADING)
+                                },
+                            )
                             downloaded.fold(
                                 onSuccess = { staged ->
                                     try {
-                                        updateInstallProgress(targetId, 0.92f, PluginInstallStage.VERIFYING)
+                                        updateInstallProgress(targetId, 1f, PluginInstallStage.VERIFYING)
                                         pluginRepo.installValidatedFile(
                                             stagedFile = staged,
                                             expectedSha256 = pending.item.sha256,
@@ -296,7 +303,7 @@ class PluginViewModel(
                             val needsScope = pending.manifest.supportsAppHook &&
                                 pending.manifest.targetPackages.any { it != "*" && it !in currentScope }
                             try {
-                                updateInstallProgress(targetId, 0.90f, PluginInstallStage.VERIFYING)
+                                updateInstallProgress(targetId, 1f, PluginInstallStage.VERIFYING)
                                 pluginRepo.installValidatedFile(
                                     stagedFile = pending.stagedFile,
                                     expectedSha256 = pending.sha256,
