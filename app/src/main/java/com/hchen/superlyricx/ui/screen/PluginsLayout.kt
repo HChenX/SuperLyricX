@@ -157,9 +157,7 @@ import top.yukonga.miuix.kmp.glass.rememberGlassSearchBarAlpha
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.AddCircle
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
-import top.yukonga.miuix.kmp.icon.symbol.Close1
 import top.yukonga.miuix.kmp.icon.symbol.More
-import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.icon.symbol.Search
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.symbol.toImageVector
@@ -1349,8 +1347,6 @@ private fun PluginDetailBottomSheet(
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
-    val closeIcon = remember { MiuixIcons.Symbol.Close1.toImageVector(defaultSize = 22.dp) }
-    val okIcon = remember { MiuixIcons.Symbol.Ok.toImageVector(defaultSize = 22.dp) }
     val sheetCardColors = CardDefaults.defaultColors(color = colorScheme.surfaceContainer)
 
     GlassBottomSheet(
@@ -1360,28 +1356,6 @@ private fun PluginDetailBottomSheet(
         title = record?.manifest?.name.orEmpty(),
         enableNestedScroll = true,
         progressiveBlur = backdrop != null,
-        startAction = {
-            GlassIconButton(
-                onClick = onDismiss,
-            ) {
-                Icon(
-                    imageVector = closeIcon,
-                    contentDescription = stringResource(R.string.plugins_close),
-                    tint = colorScheme.onSurface,
-                )
-            }
-        },
-        endAction = {
-            GlassIconButton(
-                onClick = onDismiss,
-            ) {
-                Icon(
-                    imageVector = okIcon,
-                    contentDescription = stringResource(R.string.plugins_done),
-                    tint = colorScheme.onSurface,
-                )
-            }
-        },
     ) { contentPadding ->
         if (record == null) return@GlassBottomSheet
         val manifest = record.manifest
