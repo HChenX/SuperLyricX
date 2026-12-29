@@ -148,7 +148,10 @@ class PluginStoreRepository(
         return Result.failure(lastError ?: IOException("Failed to fetch plugin store index"))
     }
 
-    fun downloadPluginArchive(item: StorePluginItem): Result<File> {
+    fun downloadPluginArchive(
+        item: StorePluginItem,
+        onProgress: (Float) -> Unit = {},
+    ): Result<File> {
         val staged = File(context.cacheDir, "store_${item.id.replace('.', '_')}_${item.versionCode}.slxp")
         return try {
             val request = Request.Builder()
@@ -159,10 +162,15 @@ class PluginStoreRepository(
                 if (!resp.isSuccessful) {
                     throw IOException("HTTP ${resp.code} downloading ${item.name}")
                 }
+                val expectedBytes = resp.body.contentLength().takeIf { it > 0L }
+                    ?: item.sizeBytes.takeIf { it > 0L }
+                    ?: -1L
+                onProgress(0.05f)
                 resp.body.byteStream().use { input ->
                     FileOutputStream(staged).use { output ->
                         val buf = ByteArray(8192)
                         var total = 0L
+                        var lastReported = 0.05f
                         while (true) {
                             val r = input.read(buf)
                             if (r <= 0) break
@@ -171,9 +179,19 @@ class PluginStoreRepository(
                                 throw IOException("Downloaded archive exceeds 20 MB limit")
                             }
                             output.write(buf, 0, r)
+                            val progress = if (expectedBytes > 0L) {
+                                (total.toFloat() / expectedBytes.toFloat()).coerceIn(0.05f, 1.0f)
+                            } else {
+                                (lastReported + 0.04f).coerceAtMost(0.90f)
+                            }
+                            if (progress - lastReported >= 0.02f || progress >= 1.0f) {
+                                lastReported = progress
+                                onProgress(progress)
+                            }
                         }
                     }
                 }
+                onProgress(1.0f)
             }
             if (item.sha256.isNotBlank()) {
                 val actual = SlxpArchiveValidator.computeFileSha256(staged)

@@ -28,6 +28,7 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -40,11 +41,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -89,6 +94,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -111,13 +117,16 @@ import com.hchen.superlyricx.ui.effect.rememberBlurBackdrop
 import com.hchen.superlyricx.ui.viewmodel.PendingConflictEnablePrompt
 import com.hchen.superlyricx.ui.viewmodel.PendingPluginInstall
 import com.hchen.superlyricx.ui.viewmodel.PendingScopePrompt
+import com.hchen.superlyricx.ui.viewmodel.PluginInstallProgress
+import com.hchen.superlyricx.ui.viewmodel.PluginInstallStage
 import com.hchen.superlyricx.ui.viewmodel.PluginUiState
 import com.hchen.superlyricx.ui.viewmodel.PluginViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.PullToRefresh
@@ -127,6 +136,7 @@ import top.yukonga.miuix.kmp.basic.TabRowWithContour
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.glass.GlassBottomSheet
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassDialogButton
 import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
@@ -143,14 +153,22 @@ import top.yukonga.miuix.kmp.glass.glassSearchBarTransition
 import top.yukonga.miuix.kmp.glass.rememberGlassSearchBarAlpha
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.AddCircle
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.Close1
 import top.yukonga.miuix.kmp.icon.symbol.More
+import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
+import java.io.File
+import kotlin.math.roundToInt
+
+private val SheetSectionTitleMargin = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 0.dp)
 
 @Composable
 @SuppressLint("LocalContextGetResourceValueCall")
@@ -186,7 +204,8 @@ fun PluginsLayout(
 
     var searchExpanded by remember { mutableStateOf(false) }
     val searchBarAlpha by rememberGlassSearchBarAlpha(searchExpanded)
-    var selectedDetailPlugin by remember { mutableStateOf<InstalledPluginRecord?>(null) }
+    var selectedDetailPluginId by remember { mutableStateOf<String?>(null) }
+    var pendingUninstallPlugin by remember { mutableStateOf<InstalledPluginRecord?>(null) }
     var showRegistryDialog by remember { mutableStateOf(false) }
 
     val searchIcon = remember { MiuixIcons.Symbol.Search.toImageVector(defaultSize = 28.dp) }
@@ -340,13 +359,10 @@ fun PluginsLayout(
                             scrollBehavior = scrollBehavior,
                             refreshTexts = refreshTexts,
                             onRefresh = { viewModel.refreshInstalledAndRuntime(showRefreshIndicator = true) },
-                            onToggleEnabled = { record, enabled ->
-                                haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                                viewModel.onTogglePluginEnabled(record, enabled) { removed, retained ->
-                                    showScopeCleanupToasts(context, removed, retained)
-                                }
+                            onSelectDetail = {
+                                haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                selectedDetailPluginId = it.manifest.id
                             },
-                            onSelectDetail = { selectedDetailPlugin = it },
                         )
                     } else {
                         StorePluginsPage(
@@ -448,15 +464,10 @@ fun PluginsLayout(
                             runtimeState = runtimeState,
                             scopeMissing = record.manifest.supportsAppHook && missingScopes.isNotEmpty(),
                             hasConflict = conflicts.isNotEmpty(),
-                            onToggleEnabled = { enabled ->
-                                haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                                viewModel.onTogglePluginEnabled(record, enabled) { removed, retained ->
-                                    showScopeCleanupToasts(context, removed, retained)
-                                }
-                            },
                             onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                                 searchExpanded = false
-                                selectedDetailPlugin = record
+                                selectedDetailPluginId = record.manifest.id
                             },
                         )
                     }
@@ -469,6 +480,7 @@ fun PluginsLayout(
                         StorePluginCard(
                             item = item,
                             installedVersionCode = installedMap[item.id]?.manifest?.versionCode,
+                            installProgress = uiState.installingPlugins[item.id],
                             viewModel = viewModel,
                             onInstallClick = {
                                 haptic.performHapticFeedback(HapticFeedbackType.Confirm)
@@ -540,18 +552,38 @@ fun PluginsLayout(
         )
     }
 
-    val currentDetail = selectedDetailPlugin?.let { sel ->
-        uiState.installed.firstOrNull { it.manifest.id == sel.manifest.id }
+    val currentDetailIndex = selectedDetailPluginId?.let { id ->
+        uiState.installed.indexOfFirst { it.manifest.id == id }.takeIf { it >= 0 }
     }
+    val currentDetail = currentDetailIndex?.let { uiState.installed[it] }
     if (currentDetail != null) {
-        PluginDetailDialog(
+        PluginDetailBottomSheet(
             record = currentDetail,
+            rankIndex = currentDetailIndex,
+            totalInstalledCount = uiState.installed.size,
             runtimeState = uiState.runtimeStates[currentDetail.manifest.id],
             activeScope = uiState.activeScope,
             conflicts = uiState.conflictsByPluginId[currentDetail.manifest.id].orEmpty(),
             viewModel = viewModel,
             backdrop = glassBackdrop,
-            onDismiss = { selectedDetailPlugin = null },
+            onDismiss = { selectedDetailPluginId = null },
+            onRequestUninstall = { pendingUninstallPlugin = currentDetail },
+        )
+    }
+
+    val uninstallTarget = pendingUninstallPlugin
+    if (uninstallTarget != null) {
+        UninstallConfirmDialog(
+            record = uninstallTarget,
+            backdrop = glassBackdrop,
+            onDismiss = { pendingUninstallPlugin = null },
+            onConfirm = {
+                pendingUninstallPlugin = null
+                selectedDetailPluginId = null
+                viewModel.uninstallPlugin(uninstallTarget.manifest.id) { removed, retained ->
+                    showScopeCleanupToasts(context, removed, retained)
+                }
+            },
         )
     }
 
@@ -573,7 +605,6 @@ private fun InstalledPluginsPage(
     scrollBehavior: top.yukonga.miuix.kmp.basic.ScrollBehavior,
     refreshTexts: List<String>,
     onRefresh: () -> Unit,
-    onToggleEnabled: (InstalledPluginRecord, Boolean) -> Unit,
     onSelectDetail: (InstalledPluginRecord) -> Unit,
 ) {
     PullToRefresh(
@@ -594,11 +625,6 @@ private fun InstalledPluginsPage(
             contentPadding = PaddingValues(top = topPadding, bottom = bottomPadding),
             overscrollEffect = null,
         ) {
-            if (uiState.isInstalling) {
-                item(key = "installing_banner") {
-                    InstallingBannerCard()
-                }
-            }
             if (uiState.installed.isEmpty()) {
                 item(key = "empty_installed") {
                     EmptyStateCard(
@@ -618,7 +644,6 @@ private fun InstalledPluginsPage(
                         runtimeState = runtimeState,
                         scopeMissing = record.manifest.supportsAppHook && missingScopes.isNotEmpty(),
                         hasConflict = conflicts.isNotEmpty(),
-                        onToggleEnabled = { enabled -> onToggleEnabled(record, enabled) },
                         onClick = { onSelectDetail(record) },
                         modifier = Modifier.animateItem(),
                     )
@@ -671,12 +696,6 @@ private fun StorePluginsPage(
             contentPadding = PaddingValues(top = topPadding, bottom = bottomPadding),
             overscrollEffect = null,
         ) {
-            if (uiState.isInstalling) {
-                item(key = "store_installing_banner") {
-                    InstallingBannerCard()
-                }
-            }
-
             item(key = "risk_banner") {
                 RiskDisclaimerCard()
             }
@@ -734,6 +753,7 @@ private fun StorePluginsPage(
                                     StorePluginCard(
                                         item = item,
                                         installedVersionCode = installedMap[item.id]?.manifest?.versionCode,
+                                        installProgress = uiState.installingPlugins[item.id],
                                         viewModel = viewModel,
                                         onInstallClick = { onInstallClick(item) },
                                         onOpenRepo = { onOpenRepo(item.repoUrl) },
@@ -775,22 +795,6 @@ private fun MiuixSegmentedTabs(
 }
 
 @Composable
-private fun InstallingBannerCard() {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-    ) {
-        Text(
-            text = stringResource(R.string.plugins_installing),
-            fontSize = 13.sp,
-            color = colorScheme.primary,
-            modifier = Modifier.padding(14.dp),
-        )
-    }
-}
-
-@Composable
 private fun RiskDisclaimerCard() {
     Card(
         modifier = Modifier
@@ -820,45 +824,90 @@ private fun RiskDisclaimerCard() {
     }
 }
 
+/**
+ * Unified full-card clickable entry for an installed plugin.
+ * Tapping anywhere on the card navigates cleanly into [PluginDetailBottomSheet]
+ * where the enable toggle, declarative settings, metadata, and priority controls live.
+ */
 @Composable
 private fun InstalledPluginCard(
     record: InstalledPluginRecord,
     runtimeState: PluginRuntimeState?,
     scopeMissing: Boolean,
     hasConflict: Boolean,
-    onToggleEnabled: (Boolean) -> Unit,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val manifest = record.manifest
+    val chevronIcon = remember { MiuixIcons.Symbol.ChevronForward.toImageVector(defaultSize = 18.dp) }
+    val (statusText, statusBg, statusFg) = statusBadgeColors(record, runtimeState, scopeMissing)
+
     Card(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 5.dp),
         onClick = onClick,
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            SwitchPreference(
-                title = manifest.name,
-                summary = buildString {
-                    append("v").append(manifest.version)
-                    if (manifest.author.isNotBlank()) append(" · ").append(manifest.author)
-                    if (manifest.description.isNotBlank()) append("\n").append(manifest.description)
-                },
-                startAction = {
-                    PluginIconAvatar(
-                        name = manifest.name,
-                        iconFilePath = record.iconFilePath,
-                        modifier = Modifier.padding(end = 12.dp),
-                    )
-                },
-                checked = record.enabled,
-                onCheckedChange = onToggleEnabled,
-            )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                PluginIconAvatar(
+                    name = manifest.name,
+                    iconFilePath = record.iconFilePath,
+                    size = 42.dp,
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = manifest.name,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = buildString {
+                            append("v").append(manifest.version)
+                            if (manifest.author.isNotBlank()) append(" · ").append(manifest.author)
+                        },
+                        fontSize = 12.sp,
+                        color = colorScheme.onSurfaceVariantSummary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Icon(
+                    imageVector = chevronIcon,
+                    contentDescription = null,
+                    tint = colorScheme.onSurfaceVariantActions,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+
+            if (manifest.description.isNotBlank()) {
+                Text(
+                    text = manifest.description,
+                    fontSize = 13.sp,
+                    color = colorScheme.onSurfaceVariantSummary,
+                    lineHeight = 18.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -867,28 +916,6 @@ private fun InstalledPluginCard(
                     bg = colorScheme.primaryContainer.copy(alpha = 0.7f),
                     fg = colorScheme.onPrimaryContainer,
                 )
-                val (statusText, statusBg, statusFg) = when {
-                    !record.enabled -> Triple(
-                        stringResource(R.string.plugins_status_disabled),
-                        colorScheme.surfaceContainerHigh,
-                        colorScheme.onSurfaceVariantSummary,
-                    )
-                    runtimeState?.status == PluginRuntimeStatus.FAULTED -> Triple(
-                        stringResource(R.string.plugins_status_faulted),
-                        Color(0xFFE53935).copy(alpha = 0.16f),
-                        Color(0xFFD32F2F),
-                    )
-                    scopeMissing -> Triple(
-                        stringResource(R.string.plugins_status_scope_needed),
-                        Color(0xFFFF8F00).copy(alpha = 0.16f),
-                        Color(0xFFE65100),
-                    )
-                    else -> Triple(
-                        stringResource(R.string.plugins_status_loaded),
-                        Color(0xFF2E7D32).copy(alpha = 0.16f),
-                        Color(0xFF2E7D32),
-                    )
-                }
                 SmallBadge(text = statusText, bg = statusBg, fg = statusFg)
                 if (hasConflict) {
                     SmallBadge(
@@ -916,6 +943,7 @@ private fun InstalledPluginCard(
 private fun StorePluginCard(
     item: StorePluginItem,
     installedVersionCode: Int?,
+    installProgress: PluginInstallProgress?,
     viewModel: PluginViewModel,
     onInstallClick: () -> Unit,
     onOpenRepo: () -> Unit,
@@ -931,7 +959,7 @@ private fun StorePluginCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -959,29 +987,17 @@ private fun StorePluginCard(
                         text = "v${item.version} · ${item.author.ifBlank { item.id }}",
                         fontSize = 12.sp,
                         color = colorScheme.onSurfaceVariantSummary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Spacer(Modifier.width(8.dp))
-                val actionLabel = when {
-                    installedVersionCode == null -> stringResource(R.string.plugins_install)
-                    item.versionCode > installedVersionCode -> stringResource(R.string.plugins_update)
-                    else -> stringResource(R.string.plugins_installed_badge)
-                }
-                val canInstall = installedVersionCode == null || item.versionCode > installedVersionCode
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (canInstall) colorScheme.primary else colorScheme.surfaceContainerHigh)
-                        .clickable(enabled = canInstall, onClick = onInstallClick)
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                ) {
-                    Text(
-                        text = actionLabel,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (canInstall) colorScheme.onPrimary else colorScheme.onSurfaceVariantSummary,
-                    )
-                }
+                Spacer(Modifier.width(10.dp))
+                StoreInstallActionButton(
+                    installedVersionCode = installedVersionCode,
+                    itemVersionCode = item.versionCode,
+                    installProgress = installProgress,
+                    onClick = onInstallClick,
+                )
             }
 
             if (item.description.isNotBlank()) {
@@ -1014,6 +1030,84 @@ private fun StorePluginCard(
                 )
             }
         }
+    }
+}
+
+/**
+ * App-Store style action pill that smoothly transitions into an inline progress fill
+ * while downloading/verifying, preventing duplicate concurrent install requests.
+ */
+@Composable
+private fun StoreInstallActionButton(
+    installedVersionCode: Int?,
+    itemVersionCode: Int,
+    installProgress: PluginInstallProgress?,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(10.dp)
+    if (installProgress != null) {
+        val animatedProgress by animateFloatAsState(
+            targetValue = installProgress.progress.coerceIn(0.05f, 1f),
+            animationSpec = tween(durationMillis = 180),
+            label = "pluginInstallProgress",
+        )
+        val label = when (installProgress.stage) {
+            PluginInstallStage.DOWNLOADING -> "${(animatedProgress * 100f).roundToInt().coerceIn(1, 99)}%"
+            PluginInstallStage.VERIFYING -> stringResource(R.string.plugins_verifying_short)
+        }
+        val textColor = if (animatedProgress >= 0.52f) colorScheme.onPrimary else colorScheme.primary
+        Box(
+            modifier = Modifier
+                .defaultMinSize(minWidth = 68.dp)
+                .height(32.dp)
+                .clip(shape)
+                .background(colorScheme.primary.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .fillMaxHeight()
+                    .fillMaxWidth(animatedProgress)
+                    .background(colorScheme.primary),
+            )
+            Text(
+                text = label,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = textColor,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(horizontal = 12.dp),
+            )
+        }
+        return
+    }
+
+    val canInstall = installedVersionCode == null || itemVersionCode > installedVersionCode
+    val actionLabel = when {
+        installedVersionCode == null -> stringResource(R.string.plugins_install)
+        itemVersionCode > installedVersionCode -> stringResource(R.string.plugins_update)
+        else -> stringResource(R.string.plugins_installed_badge)
+    }
+    Box(
+        modifier = Modifier
+            .defaultMinSize(minWidth = 68.dp)
+            .height(32.dp)
+            .clip(shape)
+            .background(if (canInstall) colorScheme.primary else colorScheme.surfaceContainerHigh)
+            .clickable(enabled = canInstall, onClick = onClick)
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = actionLabel,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (canInstall) colorScheme.onPrimary else colorScheme.onSurfaceVariantSummary,
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 
@@ -1055,302 +1149,608 @@ private fun PluginRiskConfirmDialog(
         show = true,
         backdrop = backdrop,
         title = stringResource(R.string.plugins_risk_dialog_title),
-        summary = stringResource(R.string.plugins_risk_banner_body),
-        onDismissRequest = onDismiss,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                when (pending) {
-                    is PendingPluginInstall.FromLocalFile -> PluginIconAvatar(
-                        name = name,
-                        iconBytes = pending.iconBytes,
-                        size = 44.dp,
-                    )
-                    is PendingPluginInstall.FromStore -> PluginIconAvatar(
-                        name = name,
-                        remotePluginId = pending.item.id,
-                        remoteIconUrl = pending.item.iconUrl,
-                        remoteCacheVersion = pending.item.sha256,
-                        viewModel = viewModel,
-                        size = 44.dp,
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = name,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = "$id · v$version",
-                        fontSize = 12.sp,
-                        fontFamily = FontFamily.Monospace,
-                        color = colorScheme.onSurfaceVariantSummary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-            if (conflicts.isNotEmpty()) {
-                val summary = formatConflictList(conflicts)
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFFFF8F00).copy(alpha = 0.16f))
-                        .padding(8.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.plugins_conflict_install_warning, summary),
-                        fontSize = 12.sp,
-                        color = Color(0xFFD84315),
-                        lineHeight = 16.sp,
-                    )
-                }
-            }
-            MetaLine("ID", "$name ($id v$version)")
-            if (author.isNotBlank()) MetaLine(stringResource(R.string.plugins_author), author)
-            MetaLine("Kind", kindLabel(kind))
-            MetaLine(
-                stringResource(R.string.plugins_targets),
-                targets.takeIf { it.isNotEmpty() }?.joinToString(", ") ?: stringResource(R.string.plugins_any_app),
-            )
-            if (perms.isNotEmpty()) {
-                MetaLine(stringResource(R.string.plugins_permissions), perms.joinToString(", "))
-            }
-            if (sha.isNotBlank()) {
-                MetaLine(stringResource(R.string.plugins_sha256), sha.take(24) + "…")
-            }
-        }
-        Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            GlassDialogButton(
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.Reject)
-                    onDismiss()
-                },
-                modifier = Modifier.weight(1f),
-                role = GlassDialogButtonRole.Normal,
-            ) {
-                Text(text = stringResource(android.R.string.cancel), style = MiuixTheme.textStyles.button)
-            }
-            GlassDialogButton(
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                    onConfirm()
-                },
-                modifier = Modifier.weight(1f),
-                role = GlassDialogButtonRole.Primary,
-            ) {
-                Text(text = stringResource(R.string.plugins_risk_dialog_confirm), style = MiuixTheme.textStyles.button)
-            }
-        }
-    }
-}
-
-@Composable
-@SuppressLint("LocalContextGetResourceValueCall")
-private fun PluginDetailDialog(
-    record: InstalledPluginRecord,
-    runtimeState: PluginRuntimeState?,
-    activeScope: Set<String>,
-    conflicts: List<ScopeConflictDetector.ScopeConflict>,
-    viewModel: PluginViewModel,
-    backdrop: Backdrop?,
-    onDismiss: () -> Unit,
-) {
-    val context = LocalContext.current
-    val haptic = LocalHapticFeedback.current
-    val manifest = record.manifest
-    val concreteTargets = manifest.targetPackages.filter { it != "*" }
-    val missingScope = manifest.supportsAppHook && concreteTargets.any { it !in activeScope }
-
-    GlassDialog(
-        show = true,
-        backdrop = backdrop,
-        title = manifest.name,
-        summary = "${manifest.id} · v${manifest.version}",
         onDismissRequest = onDismiss,
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            Text(
+                text = stringResource(R.string.plugins_risk_banner_body),
+                fontSize = 13.sp,
+                lineHeight = 19.sp,
+                color = colorScheme.onSurfaceVariantSummary,
+                textAlign = TextAlign.Start,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            if (conflicts.isNotEmpty()) {
+                val summary = formatConflictList(conflicts)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFFFF8F00).copy(alpha = 0.14f))
+                        .padding(10.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.plugins_conflict_install_warning, summary),
+                        fontSize = 12.sp,
+                        color = Color(0xFFD84315),
+                        lineHeight = 17.sp,
+                        textAlign = TextAlign.Start,
+                    )
+                }
+            }
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.defaultColors(color = colorScheme.surfaceContainer),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        when (pending) {
+                            is PendingPluginInstall.FromLocalFile -> PluginIconAvatar(
+                                name = name,
+                                iconBytes = pending.iconBytes,
+                                size = 42.dp,
+                            )
+                            is PendingPluginInstall.FromStore -> PluginIconAvatar(
+                                name = name,
+                                remotePluginId = pending.item.id,
+                                remoteIconUrl = pending.item.iconUrl,
+                                remoteCacheVersion = pending.item.sha256,
+                                viewModel = viewModel,
+                                size = 42.dp,
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = name,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colorScheme.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "$id · v$version",
+                                fontSize = 12.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = colorScheme.onSurfaceVariantSummary,
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = colorScheme.dividerLine.copy(alpha = 0.5f))
+
+                    PluginMetadataFields(
+                        author = author,
+                        kind = kind,
+                        targets = targets,
+                        permissions = perms,
+                        sha256 = sha,
+                    )
+                }
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                PluginIconAvatar(
-                    name = manifest.name,
-                    iconFilePath = record.iconFilePath,
-                    size = 48.dp,
+                GlassDialogButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.Reject)
+                        onDismiss()
+                    },
+                    modifier = Modifier.weight(1f),
+                    role = GlassDialogButtonRole.Normal,
+                ) {
+                    DialogButtonLabel(stringResource(android.R.string.cancel))
+                }
+                GlassDialogButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                        onConfirm()
+                    },
+                    modifier = Modifier.weight(1f),
+                    role = GlassDialogButtonRole.Primary,
+                ) {
+                    DialogButtonLabel(stringResource(R.string.plugins_risk_dialog_confirm))
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Standard Miuix [GlassBottomSheet] for plugin enablement, declarative configuration,
+ * full non-truncated metadata, dispatch priority ordering, and uninstallation.
+ */
+@Composable
+@SuppressLint("LocalContextGetResourceValueCall")
+private fun PluginDetailBottomSheet(
+    record: InstalledPluginRecord,
+    rankIndex: Int,
+    totalInstalledCount: Int,
+    runtimeState: PluginRuntimeState?,
+    activeScope: Set<String>,
+    conflicts: List<ScopeConflictDetector.ScopeConflict>,
+    viewModel: PluginViewModel,
+    backdrop: Backdrop?,
+    onDismiss: () -> Unit,
+    onRequestUninstall: () -> Unit,
+) {
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+    val manifest = record.manifest
+    val concreteTargets = manifest.targetPackages.filter { it != "*" }
+    val missingScope = manifest.supportsAppHook && concreteTargets.any { it !in activeScope }
+    val (statusText, statusBg, statusFg) = statusBadgeColors(record, runtimeState, missingScope)
+    val closeIcon = remember { MiuixIcons.Symbol.Close1.toImageVector(defaultSize = 22.dp) }
+    val okIcon = remember { MiuixIcons.Symbol.Ok.toImageVector(defaultSize = 22.dp) }
+    val sheetCardColors = CardDefaults.defaultColors(color = colorScheme.surfaceContainer)
+
+    GlassBottomSheet(
+        show = true,
+        onDismissRequest = onDismiss,
+        backdrop = backdrop,
+        title = manifest.name,
+        enableNestedScroll = true,
+        progressiveBlur = backdrop != null,
+        startAction = {
+            GlassIconButton(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                    onDismiss()
+                },
+            ) {
+                Icon(
+                    imageVector = closeIcon,
+                    contentDescription = stringResource(R.string.plugins_close),
+                    tint = colorScheme.onSurface,
                 )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = manifest.name,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+            }
+        },
+        endAction = {
+            GlassIconButton(
+                onClick = {
+                    haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                    onDismiss()
+                },
+            ) {
+                Icon(
+                    imageVector = okIcon,
+                    contentDescription = stringResource(R.string.plugins_done),
+                    tint = colorScheme.onSurface,
+                )
+            }
+        },
+    ) { contentPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(
+                    top = contentPadding.calculateTopPadding() + 4.dp,
+                    bottom = contentPadding.calculateBottomPadding() + 24.dp,
+                ),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            // Card 1: Plugin overview, enable toggle, scope action, and diagnostic warnings
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = sheetCardColors,
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 12.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        PluginIconAvatar(
+                            name = manifest.name,
+                            iconFilePath = record.iconFilePath,
+                            size = 48.dp,
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = "${manifest.id} · v${manifest.version}",
+                                fontSize = 12.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = colorScheme.onSurfaceVariantSummary,
+                            )
+                            if (manifest.description.isNotBlank()) {
+                                Text(
+                                    text = manifest.description,
+                                    fontSize = 13.sp,
+                                    color = colorScheme.onSurface,
+                                    lineHeight = 19.sp,
+                                )
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(top = 2.dp),
+                            ) {
+                                SmallBadge(
+                                    text = kindLabel(manifest.kind),
+                                    bg = colorScheme.primaryContainer.copy(alpha = 0.7f),
+                                    fg = colorScheme.onPrimaryContainer,
+                                )
+                                SmallBadge(text = statusText, bg = statusBg, fg = statusFg)
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        color = colorScheme.dividerLine.copy(alpha = 0.5f),
                     )
-                    if (manifest.description.isNotBlank()) {
+
+                    SwitchPreference(
+                        title = stringResource(R.string.plugins_enable_plugin),
+                        summary = statusText,
+                        checked = record.enabled,
+                        onCheckedChange = { enabled ->
+                            haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                            viewModel.onTogglePluginEnabled(record, enabled) { removed, retained ->
+                                showScopeCleanupToasts(context, removed, retained)
+                            }
+                        },
+                    )
+
+                    if (missingScope) {
+                        ArrowPreference(
+                            title = stringResource(R.string.plugins_request_scope),
+                            summary = concreteTargets.joinToString(", "),
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                                viewModel.requestScope(concreteTargets) { ok, info ->
+                                    val msg = if (ok) {
+                                        context.getString(R.string.plugins_scope_requested)
+                                    } else {
+                                        context.getString(R.string.plugins_scope_failed, info)
+                                    }
+                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                                }
+                            },
+                        )
+                    }
+
+                    if (conflicts.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, bottom = 14.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xFFFF8F00).copy(alpha = 0.14f))
+                                .padding(10.dp),
+                        ) {
+                            Text(
+                                text = stringResource(R.string.plugins_conflict_install_warning, formatConflictList(conflicts)),
+                                fontSize = 12.sp,
+                                color = Color(0xFFD84315),
+                                lineHeight = 17.sp,
+                                textAlign = TextAlign.Start,
+                            )
+                        }
+                    }
+
+                    if (runtimeState != null && runtimeState.lastError.isNotBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, bottom = 14.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xFFE53935).copy(alpha = 0.12f))
+                                .padding(10.dp),
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = stringResource(R.string.plugins_last_error),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFFD32F2F),
+                                )
+                                Text(
+                                    text = runtimeState.lastError,
+                                    fontSize = 12.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = colorScheme.onSurface,
+                                    lineHeight = 17.sp,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Card 2: Declarative plugin settings grouped cleanly inside a Miuix Card
+            if (manifest.settingsSchema.isNotEmpty()) {
+                SmallTitle(
+                    text = stringResource(R.string.plugins_settings_section),
+                    insideMargin = SheetSectionTitleMargin,
+                )
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = sheetCardColors,
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        manifest.settingsSchema.forEachIndexed { idx, schema ->
+                            DeclarativeSettingRow(
+                                pluginId = manifest.id,
+                                schema = schema,
+                                viewModel = viewModel,
+                                backdrop = backdrop,
+                            )
+                            if (idx < manifest.settingsSchema.lastIndex) {
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                    color = colorScheme.dividerLine.copy(alpha = 0.35f),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Card 3: Structured plugin metadata
+            SmallTitle(
+                text = stringResource(R.string.plugins_info_section),
+                insideMargin = SheetSectionTitleMargin,
+            )
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = sheetCardColors,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                ) {
+                    PluginMetadataFields(
+                        author = manifest.author,
+                        kind = manifest.kind,
+                        targets = manifest.targetPackages,
+                        permissions = manifest.permissions,
+                        sha256 = record.sha256,
+                    )
+                }
+            }
+
+            // Card 4: Dispatch priority explanation + enabled/disabled move buttons + uninstall
+            SmallTitle(
+                text = stringResource(R.string.plugins_manage_section),
+                insideMargin = SheetSectionTitleMargin,
+            )
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = sheetCardColors,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            text = manifest.description,
+                            text = stringResource(R.string.plugins_priority_title),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = colorScheme.onSurface,
+                        )
+                        Text(
+                            text = if (totalInstalledCount > 1) {
+                                stringResource(R.string.plugins_priority_rank, rankIndex + 1, totalInstalledCount)
+                            } else {
+                                stringResource(R.string.plugins_priority_only_one)
+                            },
                             fontSize = 12.sp,
                             color = colorScheme.onSurfaceVariantSummary,
-                            lineHeight = 16.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
+                            lineHeight = 17.sp,
+                        )
+                    }
+
+                    if (totalInstalledCount > 1) {
+                        val canMoveUp = rankIndex > 0
+                        val canMoveDown = rankIndex < totalInstalledCount - 1
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            GlassDialogButton(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                    viewModel.movePluginPriority(manifest.id, -1) { newRank, total ->
+                                        Toast.makeText(
+                                            context,
+                                            context.getString(R.string.plugins_priority_moved_toast, newRank, total),
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                },
+                                enabled = canMoveUp,
+                                modifier = Modifier.weight(1f),
+                                role = GlassDialogButtonRole.Normal,
+                            ) {
+                                DialogButtonLabel(stringResource(R.string.plugins_priority_up))
+                            }
+                            GlassDialogButton(
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                    viewModel.movePluginPriority(manifest.id, 1) { newRank, total ->
+                                        Toast.makeText(
+                                            context,
+                                            context.getString(R.string.plugins_priority_moved_toast, newRank, total),
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                },
+                                enabled = canMoveDown,
+                                modifier = Modifier.weight(1f),
+                                role = GlassDialogButtonRole.Normal,
+                            ) {
+                                DialogButtonLabel(stringResource(R.string.plugins_priority_down))
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = colorScheme.dividerLine.copy(alpha = 0.5f))
+
+                    GlassDialogButton(
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.Reject)
+                            onRequestUninstall()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        role = GlassDialogButtonRole.Normal,
+                    ) {
+                        DialogButtonLabel(
+                            text = stringResource(R.string.plugins_uninstall),
+                            color = Color(0xFFD32F2F),
                         )
                     }
                 }
             }
-            if (manifest.author.isNotBlank()) {
-                MetaLine(stringResource(R.string.plugins_author), manifest.author)
-            }
-            MetaLine(
-                stringResource(R.string.plugins_targets),
-                manifest.targetPackages.takeIf { it.isNotEmpty() }?.joinToString(", ")
-                    ?: stringResource(R.string.plugins_any_app),
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PluginMetadataFields(
+    author: String,
+    kind: PluginKind,
+    targets: List<String>,
+    permissions: List<String>,
+    sha256: String,
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (author.isNotBlank()) {
+            InfoKeyValueRow(
+                label = stringResource(R.string.plugins_author),
+                value = author,
+                monospace = false,
             )
-            if (manifest.permissions.isNotEmpty()) {
-                MetaLine(stringResource(R.string.plugins_permissions), manifest.permissions.joinToString(", "))
-            }
-            MetaLine(stringResource(R.string.plugins_sha256), record.sha256.take(24) + "…")
-
-            if (conflicts.isNotEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFFFF8F00).copy(alpha = 0.16f))
-                        .padding(8.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.plugins_conflict_install_warning, formatConflictList(conflicts)),
-                        fontSize = 12.sp,
-                        color = Color(0xFFD84315),
-                        lineHeight = 16.sp,
-                    )
-                }
-            }
-
-            if (runtimeState != null && runtimeState.lastError.isNotBlank()) {
-                MetaLine(stringResource(R.string.plugins_last_error), runtimeState.lastError)
-            }
-
-            if (missingScope) {
-                GlassDialogButton(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                        viewModel.requestScope(concreteTargets) { ok, info ->
-                            val msg = if (ok) {
-                                context.getString(R.string.plugins_scope_requested)
-                            } else {
-                                context.getString(R.string.plugins_scope_failed, info)
-                            }
-                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                        }
-                    },
+        }
+        InfoKeyValueRow(
+            label = stringResource(R.string.plugins_kind),
+            value = kindLabel(kind),
+            monospace = false,
+        )
+        InfoKeyValueRow(
+            label = stringResource(R.string.plugins_targets),
+            value = targets.takeIf { it.isNotEmpty() }?.joinToString(", ")
+                ?: stringResource(R.string.plugins_any_app),
+            monospace = true,
+        )
+        if (permissions.isNotEmpty()) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.plugins_permissions),
+                    fontSize = 12.sp,
+                    color = colorScheme.onSurfaceVariantSummary,
+                )
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    role = GlassDialogButtonRole.Primary,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(
-                        text = stringResource(R.string.plugins_request_scope),
-                        style = MiuixTheme.textStyles.button,
-                    )
-                }
-            }
-
-            if (manifest.settingsSchema.isNotEmpty()) {
-                SmallTitle(text = stringResource(R.string.plugins_settings_section))
-                for (schema in manifest.settingsSchema) {
-                    DeclarativeSettingRow(
-                        pluginId = manifest.id,
-                        schema = schema,
-                        viewModel = viewModel,
-                        backdrop = backdrop,
-                    )
-                }
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                GlassDialogButton(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
-                        viewModel.movePluginPriority(manifest.id, -1)
-                    },
-                    modifier = Modifier.weight(1f),
-                    role = GlassDialogButtonRole.Normal,
-                ) {
-                    Text(
-                        text = stringResource(R.string.plugins_priority_up),
-                        style = MiuixTheme.textStyles.button,
-                    )
-                }
-                GlassDialogButton(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
-                        viewModel.movePluginPriority(manifest.id, 1)
-                    },
-                    modifier = Modifier.weight(1f),
-                    role = GlassDialogButtonRole.Normal,
-                ) {
-                    Text(
-                        text = stringResource(R.string.plugins_priority_down),
-                        style = MiuixTheme.textStyles.button,
-                    )
-                }
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                GlassDialogButton(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.Reject)
-                        viewModel.uninstallPlugin(manifest.id) { removed, retained ->
-                            showScopeCleanupToasts(context, removed, retained)
+                    for (perm in permissions) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(colorScheme.surfaceContainerHigh)
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                        ) {
+                            Text(
+                                text = perm,
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
                         }
-                        onDismiss()
-                    },
-                    modifier = Modifier.weight(1f),
-                    role = GlassDialogButtonRole.Normal,
-                ) {
-                    Text(
-                        text = stringResource(R.string.plugins_uninstall),
-                        style = MiuixTheme.textStyles.button,
-                        color = Color(0xFFD32F2F),
-                    )
-                }
-                GlassDialogButton(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                        onDismiss()
-                    },
-                    modifier = Modifier.weight(1f),
-                    role = GlassDialogButtonRole.Primary,
-                ) {
-                    Text(text = stringResource(android.R.string.ok), style = MiuixTheme.textStyles.button)
+                    }
                 }
             }
         }
+        if (sha256.isNotBlank()) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.plugins_sha256),
+                    fontSize = 12.sp,
+                    color = colorScheme.onSurfaceVariantSummary,
+                )
+                Text(
+                    text = sha256,
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = colorScheme.onSurface,
+                    lineHeight = 16.sp,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun InfoKeyValueRow(
+    label: String,
+    value: String,
+    monospace: Boolean,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top,
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            color = colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.padding(end = 12.dp),
+        )
+        Text(
+            text = value,
+            fontSize = 12.sp,
+            fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Default,
+            color = colorScheme.onSurface,
+            textAlign = TextAlign.End,
+            lineHeight = 17.sp,
+            modifier = Modifier.weight(1f, fill = false),
+        )
     }
 }
 
@@ -1416,12 +1816,32 @@ private fun DeclarativeSettingRow(
                     viewModel.saveStringSetting(pluginId, schema.key, raw)
                 }
             }
-            GlassTextField(
-                state = textState,
-                label = schema.title,
-                lineLimits = TextFieldLineLimits.SingleLine,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = schema.title,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = colorScheme.onSurface,
+                )
+                if (schema.summary.isNotBlank()) {
+                    Text(
+                        text = schema.summary,
+                        fontSize = 12.sp,
+                        color = colorScheme.onSurfaceVariantSummary,
+                        lineHeight = 17.sp,
+                    )
+                }
+                GlassTextField(
+                    state = textState,
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
     }
 }
@@ -1444,48 +1864,56 @@ private fun RegistryUrlDialog(
         show = show,
         backdrop = backdrop,
         title = stringResource(R.string.plugins_registry_settings),
-        summary = stringResource(R.string.plugins_registry_hint),
         onDismissRequest = {
             focusManager.clearFocus()
             onDismiss()
         },
     ) {
-        GlassTextField(
-            state = textState,
-            lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 6),
+        Column(
             modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            GlassDialogButton(
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.Reject)
-                    focusManager.clearFocus()
-                    onSave(PluginStoreRepository.DEFAULT_GITHUB_INDEX_URL)
-                    onDismiss()
-                },
-                modifier = Modifier.weight(1f),
-                role = GlassDialogButtonRole.Normal,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.plugins_registry_hint),
+                fontSize = 13.sp,
+                lineHeight = 19.sp,
+                color = colorScheme.onSurfaceVariantSummary,
+                textAlign = TextAlign.Start,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            GlassTextField(
+                state = textState,
+                lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 6),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(
-                    text = stringResource(R.string.plugins_registry_reset),
-                    style = MiuixTheme.textStyles.button,
-                )
-            }
-            GlassDialogButton(
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                    focusManager.clearFocus()
-                    onSave(textState.text.toString().replace("\r", "").replace("\n", "").trim())
-                    onDismiss()
-                },
-                modifier = Modifier.weight(1f),
-                role = GlassDialogButtonRole.Primary,
-            ) {
-                Text(
-                    text = stringResource(android.R.string.ok),
-                    style = MiuixTheme.textStyles.button,
-                )
+                GlassDialogButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.Reject)
+                        focusManager.clearFocus()
+                        onSave(PluginStoreRepository.DEFAULT_GITHUB_INDEX_URL)
+                        onDismiss()
+                    },
+                    modifier = Modifier.weight(1f),
+                    role = GlassDialogButtonRole.Normal,
+                ) {
+                    DialogButtonLabel(stringResource(R.string.plugins_registry_reset))
+                }
+                GlassDialogButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                        focusManager.clearFocus()
+                        onSave(textState.text.toString().replace("\r", "").replace("\n", "").trim())
+                        onDismiss()
+                    },
+                    modifier = Modifier.weight(1f),
+                    role = GlassDialogButtonRole.Primary,
+                ) {
+                    DialogButtonLabel(stringResource(android.R.string.ok))
+                }
             }
         }
     }
@@ -1503,38 +1931,60 @@ private fun ScopeRequestConfirmDialog(
         show = true,
         backdrop = backdrop,
         title = stringResource(R.string.plugins_scope_prompt_title),
-        summary = stringResource(R.string.plugins_scope_prompt_summary, prompt.pluginName),
         onDismissRequest = onDismiss,
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            MetaLine(stringResource(R.string.plugins_targets), prompt.missingPackages.joinToString(", "))
-        }
-        Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            GlassDialogButton(
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.Reject)
-                    onDismiss()
-                },
-                modifier = Modifier.weight(1f),
-                role = GlassDialogButtonRole.Normal,
+            Text(
+                text = stringResource(R.string.plugins_scope_prompt_summary, prompt.pluginName),
+                fontSize = 13.sp,
+                lineHeight = 19.sp,
+                color = colorScheme.onSurfaceVariantSummary,
+                textAlign = TextAlign.Start,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.defaultColors(color = colorScheme.surfaceContainer),
             ) {
-                Text(text = stringResource(android.R.string.cancel), style = MiuixTheme.textStyles.button)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                ) {
+                    InfoKeyValueRow(
+                        label = stringResource(R.string.plugins_targets),
+                        value = prompt.missingPackages.joinToString(", "),
+                        monospace = true,
+                    )
+                }
             }
-            GlassDialogButton(
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                    onConfirm()
-                },
-                modifier = Modifier.weight(1f),
-                role = GlassDialogButtonRole.Primary,
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(text = stringResource(R.string.plugins_scope_prompt_confirm), style = MiuixTheme.textStyles.button)
+                GlassDialogButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.Reject)
+                        onDismiss()
+                    },
+                    modifier = Modifier.weight(1f),
+                    role = GlassDialogButtonRole.Normal,
+                ) {
+                    DialogButtonLabel(stringResource(android.R.string.cancel))
+                }
+                GlassDialogButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                        onConfirm()
+                    },
+                    modifier = Modifier.weight(1f),
+                    role = GlassDialogButtonRole.Primary,
+                ) {
+                    DialogButtonLabel(stringResource(R.string.plugins_scope_prompt_confirm))
+                }
             }
         }
     }
@@ -1552,33 +2002,117 @@ private fun ConflictEnableConfirmDialog(
         show = true,
         backdrop = backdrop,
         title = stringResource(R.string.plugins_conflict_title),
-        summary = stringResource(R.string.plugins_conflict_summary, formatConflictList(prompt.conflicts)),
         onDismissRequest = onDismiss,
     ) {
-        Spacer(Modifier.height(10.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            GlassDialogButton(
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.Reject)
-                    onDismiss()
-                },
-                modifier = Modifier.weight(1f),
-                role = GlassDialogButtonRole.Normal,
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.plugins_conflict_summary, formatConflictList(prompt.conflicts)),
+                fontSize = 13.sp,
+                lineHeight = 19.sp,
+                color = colorScheme.onSurfaceVariantSummary,
+                textAlign = TextAlign.Start,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(text = stringResource(android.R.string.cancel), style = MiuixTheme.textStyles.button)
-            }
-            GlassDialogButton(
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                    onConfirm()
-                },
-                modifier = Modifier.weight(1f),
-                role = GlassDialogButtonRole.Primary,
-            ) {
-                Text(text = stringResource(R.string.plugins_conflict_enable_confirm), style = MiuixTheme.textStyles.button)
+                GlassDialogButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.Reject)
+                        onDismiss()
+                    },
+                    modifier = Modifier.weight(1f),
+                    role = GlassDialogButtonRole.Normal,
+                ) {
+                    DialogButtonLabel(stringResource(android.R.string.cancel))
+                }
+                GlassDialogButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                        onConfirm()
+                    },
+                    modifier = Modifier.weight(1f),
+                    role = GlassDialogButtonRole.Primary,
+                ) {
+                    DialogButtonLabel(stringResource(R.string.plugins_conflict_enable_confirm))
+                }
             }
         }
     }
+}
+
+@Composable
+private fun UninstallConfirmDialog(
+    record: InstalledPluginRecord,
+    backdrop: Backdrop?,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    GlassDialog(
+        show = true,
+        backdrop = backdrop,
+        title = stringResource(R.string.plugins_uninstall_confirm_title),
+        onDismissRequest = onDismiss,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.plugins_uninstall_confirm_body, record.manifest.name),
+                fontSize = 13.sp,
+                lineHeight = 19.sp,
+                color = colorScheme.onSurfaceVariantSummary,
+                textAlign = TextAlign.Start,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                GlassDialogButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.Reject)
+                        onDismiss()
+                    },
+                    modifier = Modifier.weight(1f),
+                    role = GlassDialogButtonRole.Normal,
+                ) {
+                    DialogButtonLabel(stringResource(android.R.string.cancel))
+                }
+                GlassDialogButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                        onConfirm()
+                    },
+                    modifier = Modifier.weight(1f),
+                    role = GlassDialogButtonRole.Primary,
+                ) {
+                    DialogButtonLabel(stringResource(R.string.plugins_uninstall))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DialogButtonLabel(
+    text: String,
+    color: Color = Color.Unspecified,
+) {
+    Text(
+        text = text,
+        style = MiuixTheme.textStyles.button,
+        color = color,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis,
+    )
 }
 
 @Composable
@@ -1612,7 +2146,9 @@ private fun PluginIconAvatar(
     viewModel: PluginViewModel? = null,
     size: androidx.compose.ui.unit.Dp = 40.dp,
 ) {
-    var bitmap by remember(iconFilePath, iconBytes, remoteIconUrl, remoteCacheVersion) { mutableStateOf<ImageBitmap?>(null) }
+    var bitmap by remember(iconFilePath, iconBytes, remoteIconUrl, remoteCacheVersion) {
+        mutableStateOf<ImageBitmap?>(null)
+    }
 
     LaunchedEffect(iconFilePath, iconBytes, remotePluginId, remoteIconUrl, remoteCacheVersion) {
         bitmap = withContext(Dispatchers.IO) {
@@ -1670,31 +2206,43 @@ private fun SmallBadge(text: String, bg: Color, fg: Color) {
             .background(bg)
             .padding(horizontal = 7.dp, vertical = 2.dp),
     ) {
-        Text(text = text, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = fg)
+        Text(
+            text = text,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = fg,
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 
 @Composable
-private fun MetaLine(label: String, value: String) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Text(
-            text = label,
-            fontSize = 12.sp,
-            color = colorScheme.onSurfaceVariantSummary,
-        )
-        Spacer(Modifier.width(10.dp))
-        Text(
-            text = value,
-            fontSize = 12.sp,
-            fontFamily = FontFamily.Monospace,
-            color = colorScheme.onSurface,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
+private fun statusBadgeColors(
+    record: InstalledPluginRecord,
+    runtimeState: PluginRuntimeState?,
+    scopeMissing: Boolean,
+): Triple<String, Color, Color> = when {
+    !record.enabled -> Triple(
+        stringResource(R.string.plugins_status_disabled),
+        colorScheme.surfaceContainerHigh,
+        colorScheme.onSurfaceVariantSummary,
+    )
+    runtimeState?.status == PluginRuntimeStatus.FAULTED -> Triple(
+        stringResource(R.string.plugins_status_faulted),
+        Color(0xFFE53935).copy(alpha = 0.16f),
+        Color(0xFFD32F2F),
+    )
+    scopeMissing -> Triple(
+        stringResource(R.string.plugins_status_scope_needed),
+        Color(0xFFFF8F00).copy(alpha = 0.16f),
+        Color(0xFFE65100),
+    )
+    else -> Triple(
+        stringResource(R.string.plugins_status_loaded),
+        Color(0xFF2E7D32).copy(alpha = 0.16f),
+        Color(0xFF2E7D32),
+    )
 }
 
 @Composable

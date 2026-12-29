@@ -71,6 +71,16 @@ data class PendingConflictEnablePrompt(
     val conflicts: List<ScopeConflictDetector.ScopeConflict>,
 )
 
+enum class PluginInstallStage {
+    DOWNLOADING,
+    VERIFYING,
+}
+
+data class PluginInstallProgress(
+    val progress: Float,
+    val stage: PluginInstallStage,
+)
+
 data class PluginUiState(
     val installed: List<InstalledPluginRecord> = emptyList(),
     val runtimeStates: Map<String, PluginRuntimeState> = emptyMap(),
@@ -80,7 +90,7 @@ data class PluginUiState(
     val storeRegistryUrl: String = PluginStoreRepository.DEFAULT_GITHUB_INDEX_URL,
     val isRefreshingInstalled: Boolean = false,
     val isLoadingStore: Boolean = false,
-    val isInstalling: Boolean = false,
+    val installingPlugins: Map<String, PluginInstallProgress> = emptyMap(),
     val storeError: String? = null,
     val pendingInstall: PendingPluginInstall? = null,
     val pendingScopePrompt: PendingScopePrompt? = null,
@@ -164,6 +174,7 @@ class PluginViewModel(
     }
 
     fun prepareStoreInstall(item: StorePluginItem) {
+        if (item.id in _state.value.installingPlugins) return
         val candidateManifest = PluginManifest(
             id = item.id,
             name = item.name,
@@ -222,50 +233,87 @@ class PluginViewModel(
         _state.value = _state.value.copy(pendingInstall = null)
     }
 
+    private fun updateInstallProgress(pluginId: String, progress: Float, stage: PluginInstallStage) {
+        val current = _state.value.installingPlugins
+        _state.value = _state.value.copy(
+            installingPlugins = current + (pluginId to PluginInstallProgress(progress.coerceIn(0f, 1f), stage)),
+        )
+    }
+
     fun confirmPendingInstall(onResult: (Boolean, String) -> Unit) {
         val pending = _state.value.pendingInstall ?: return
-        _state.value = _state.value.copy(pendingInstall = null, isInstalling = true)
+        val targetId = when (pending) {
+            is PendingPluginInstall.FromStore -> pending.item.id
+            is PendingPluginInstall.FromLocalFile -> pending.manifest.id
+        }
+        if (targetId in _state.value.installingPlugins) {
+            dismissPendingInstall()
+            return
+        }
+        val initialStage = if (pending is PendingPluginInstall.FromStore) {
+            PluginInstallStage.DOWNLOADING
+        } else {
+            PluginInstallStage.VERIFYING
+        }
+        _state.value = _state.value.copy(
+            pendingInstall = null,
+            installingPlugins = _state.value.installingPlugins + (
+                targetId to PluginInstallProgress(
+                    progress = if (initialStage == PluginInstallStage.DOWNLOADING) 0.05f else 0.75f,
+                    stage = initialStage,
+                )
+            ),
+        )
         viewModelScope.launch {
-            val outcome = withContext(Dispatchers.IO) {
-                val currentScope = pluginRepo.currentLspScope()
-                when (pending) {
-                    is PendingPluginInstall.FromStore -> {
-                        val needsScope = pending.item.kind != PluginKind.RESOLVER &&
-                            pending.item.targetPackages.any { it != "*" && it !in currentScope }
-                        val downloaded = storeRepo.downloadPluginArchive(pending.item)
-                        downloaded.fold(
-                            onSuccess = { staged ->
-                                try {
-                                    pluginRepo.installValidatedFile(
-                                        stagedFile = staged,
-                                        expectedSha256 = pending.item.sha256,
-                                        sourceUrl = pending.item.repoUrl,
-                                        initialEnabled = !needsScope,
-                                    )
-                                } finally {
-                                    staged.delete()
-                                }
-                            },
-                            onFailure = { Result.failure(it) },
-                        )
-                    }
-                    is PendingPluginInstall.FromLocalFile -> {
-                        val needsScope = pending.manifest.supportsAppHook &&
-                            pending.manifest.targetPackages.any { it != "*" && it !in currentScope }
-                        try {
-                            pluginRepo.installValidatedFile(
-                                stagedFile = pending.stagedFile,
-                                expectedSha256 = pending.sha256,
-                                sourceUrl = "local",
-                                initialEnabled = !needsScope,
+            val outcome = try {
+                withContext(Dispatchers.IO) {
+                    val currentScope = pluginRepo.currentLspScope()
+                    when (pending) {
+                        is PendingPluginInstall.FromStore -> {
+                            val needsScope = pending.item.kind != PluginKind.RESOLVER &&
+                                pending.item.targetPackages.any { it != "*" && it !in currentScope }
+                            val downloaded = storeRepo.downloadPluginArchive(pending.item) { p ->
+                                updateInstallProgress(targetId, (p * 0.84f).coerceIn(0.05f, 0.84f), PluginInstallStage.DOWNLOADING)
+                            }
+                            downloaded.fold(
+                                onSuccess = { staged ->
+                                    try {
+                                        updateInstallProgress(targetId, 0.92f, PluginInstallStage.VERIFYING)
+                                        pluginRepo.installValidatedFile(
+                                            stagedFile = staged,
+                                            expectedSha256 = pending.item.sha256,
+                                            sourceUrl = pending.item.repoUrl,
+                                            initialEnabled = !needsScope,
+                                        )
+                                    } finally {
+                                        staged.delete()
+                                    }
+                                },
+                                onFailure = { Result.failure(it) },
                             )
-                        } finally {
-                            pending.stagedFile.delete()
+                        }
+                        is PendingPluginInstall.FromLocalFile -> {
+                            val needsScope = pending.manifest.supportsAppHook &&
+                                pending.manifest.targetPackages.any { it != "*" && it !in currentScope }
+                            try {
+                                updateInstallProgress(targetId, 0.90f, PluginInstallStage.VERIFYING)
+                                pluginRepo.installValidatedFile(
+                                    stagedFile = pending.stagedFile,
+                                    expectedSha256 = pending.sha256,
+                                    sourceUrl = "local",
+                                    initialEnabled = !needsScope,
+                                )
+                            } finally {
+                                pending.stagedFile.delete()
+                            }
                         }
                     }
                 }
+            } finally {
+                _state.value = _state.value.copy(
+                    installingPlugins = _state.value.installingPlugins - targetId,
+                )
             }
-            _state.value = _state.value.copy(isInstalling = false)
             refreshInstalledAndRuntime()
             outcome.fold(
                 onSuccess = { rec ->
@@ -383,10 +431,14 @@ class PluginViewModel(
         }
     }
 
-    fun movePluginPriority(pluginId: String, delta: Int) {
+    fun movePluginPriority(pluginId: String, delta: Int, onMoved: (Int, Int) -> Unit = { _, _ -> }) {
         viewModelScope.launch {
             val updated = withContext(Dispatchers.IO) { pluginRepo.movePriority(pluginId, delta) }
             _state.value = _state.value.copy(installed = updated)
+            val newIdx = updated.indexOfFirst { it.manifest.id == pluginId }
+            if (newIdx >= 0) {
+                onMoved(newIdx + 1, updated.size)
+            }
         }
     }
 

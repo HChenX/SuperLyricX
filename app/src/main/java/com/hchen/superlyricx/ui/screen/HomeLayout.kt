@@ -59,6 +59,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -337,47 +338,67 @@ private fun AuddKeyDialog(
         show = show,
         backdrop = backdrop,
         title = stringResource(R.string.setting_audd_key),
-        summary = stringResource(R.string.setting_audd_key_hint),
         onDismissRequest = {
             focusManager.clearFocus()
             onDismiss()
         },
     ) {
-        GlassTextField(
-            state = textFieldState,
-            lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 6),
+        Column(
             modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(12.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            GlassDialogButton(
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.Reject)
-                    focusManager.clearFocus()
-                    onDismiss()
-                },
-                modifier = Modifier.weight(1f),
-                role = GlassDialogButtonRole.Normal,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.setting_audd_key_hint),
+                fontSize = 13.sp,
+                lineHeight = 19.sp,
+                color = colorScheme.onSurfaceVariantSummary,
+                textAlign = TextAlign.Start,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            GlassTextField(
+                state = textFieldState,
+                lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = 6),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(
-                    text = stringResource(android.R.string.cancel),
-                    style = MiuixTheme.textStyles.button,
-                )
-            }
-            GlassDialogButton(
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                    focusManager.clearFocus()
-                    onSave(textFieldState.text.toString().replace("\r", "").replace("\n", "").trim())
-                    onDismiss()
-                },
-                modifier = Modifier.weight(1f),
-                role = GlassDialogButtonRole.Primary,
-            ) {
-                Text(
-                    text = stringResource(android.R.string.ok),
-                    style = MiuixTheme.textStyles.button,
-                )
+                GlassDialogButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.Reject)
+                        focusManager.clearFocus()
+                        onDismiss()
+                    },
+                    modifier = Modifier.weight(1f),
+                    role = GlassDialogButtonRole.Normal,
+                ) {
+                    Text(
+                        text = stringResource(android.R.string.cancel),
+                        style = MiuixTheme.textStyles.button,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                GlassDialogButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                        focusManager.clearFocus()
+                        onSave(textFieldState.text.toString().replace("\r", "").replace("\n", "").trim())
+                        onDismiss()
+                    },
+                    modifier = Modifier.weight(1f),
+                    role = GlassDialogButtonRole.Primary,
+                ) {
+                    Text(
+                        text = stringResource(android.R.string.ok),
+                        style = MiuixTheme.textStyles.button,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }
@@ -552,6 +573,7 @@ private fun StatusRow(
         }
         Box(
             modifier = Modifier
+                .weight(1f, fill = false)
                 .clip(RoundedCornerShape(6.dp))
                 .background(badgeBg)
                 .padding(horizontal = if (badgeBg != Color.Transparent) 7.dp else 0.dp, vertical = 2.dp)
@@ -562,6 +584,7 @@ private fun StatusRow(
                 fontFamily = FontFamily.Monospace,
                 fontWeight = if (resolvedTone != StatusBadgeTone.PLAIN) FontWeight.SemiBold else FontWeight.Medium,
                 color = textColor,
+                textAlign = TextAlign.End,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
