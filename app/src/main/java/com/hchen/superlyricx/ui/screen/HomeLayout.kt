@@ -105,7 +105,6 @@ fun HomeLayout(
     isWideScreen: Boolean = false,
 ) {
     val context = LocalContext.current
-    val haptic = LocalHapticFeedback.current
     val viewModel = LocalViewModel.current
     val pagerState = LocalPagerState.current
     val navigator = LocalNavigator.current
@@ -180,10 +179,7 @@ fun HomeLayout(
                 item(key = "status_card") {
                     EngineStatusCard(
                         status = status,
-                        onRefresh = {
-                            haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
-                            viewModel.refreshStatus()
-                        },
+                        onRefresh = { viewModel.refreshStatus() },
                     )
                 }
 
@@ -279,7 +275,6 @@ fun HomeLayout(
                             title = stringResource(R.string.clear_cache),
                             summary = stringResource(R.string.clear_cache_summary),
                             onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                                 viewModel.clearCaches { ok ->
                                     Toast.makeText(
                                         context,
@@ -414,6 +409,7 @@ private fun EngineStatusCard(
             .fillMaxWidth()
             .padding(horizontal = 12.dp)
             .padding(bottom = 12.dp),
+        showIndication = true,
         onClick = onRefresh,
     ) {
         Column(

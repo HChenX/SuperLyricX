@@ -158,7 +158,6 @@ import top.yukonga.miuix.kmp.icon.symbol.Close1
 import top.yukonga.miuix.kmp.icon.symbol.More
 import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.icon.symbol.Search
-import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -178,7 +177,6 @@ fun PluginsLayout(
     isWideScreen: Boolean = false,
 ) {
     val context = LocalContext.current
-    val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val viewModel = LocalPluginViewModel.current
     val mainPagerState = LocalPagerState.current
@@ -271,10 +269,7 @@ fun PluginsLayout(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             GlassIconButton(
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
-                                    searchExpanded = true
-                                },
+                                onClick = { searchExpanded = true },
                             ) {
                                 Icon(
                                     imageVector = searchIcon,
@@ -283,10 +278,7 @@ fun PluginsLayout(
                                 )
                             }
                             GlassIconButton(
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
-                                    importLauncher.launch(arrayOf("*/*"))
-                                },
+                                onClick = { importLauncher.launch(arrayOf("*/*")) },
                             ) {
                                 Icon(
                                     imageVector = addIcon,
@@ -295,10 +287,7 @@ fun PluginsLayout(
                                 )
                             }
                             GlassIconButton(
-                                onClick = {
-                                    haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
-                                    showRegistryDialog = true
-                                },
+                                onClick = { showRegistryDialog = true },
                             ) {
                                 Icon(
                                     imageVector = moreIcon,
@@ -319,7 +308,6 @@ fun PluginsLayout(
                                 selectedIndex = subPagerState.currentPage,
                                 backdrop = backdrop,
                                 onSelect = { target ->
-                                    haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                                     scope.launch { subPagerState.animateScrollToPage(target) }
                                 },
                             )
@@ -359,10 +347,7 @@ fun PluginsLayout(
                             scrollBehavior = scrollBehavior,
                             refreshTexts = refreshTexts,
                             onRefresh = { viewModel.refreshInstalledAndRuntime(showRefreshIndicator = true) },
-                            onSelectDetail = {
-                                haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
-                                selectedDetailPluginId = it.manifest.id
-                            },
+                            onSelectDetail = { selectedDetailPluginId = it.manifest.id },
                         )
                     } else {
                         StorePluginsPage(
@@ -375,14 +360,8 @@ fun PluginsLayout(
                             refreshTexts = refreshTexts,
                             viewModel = viewModel,
                             onRefresh = { viewModel.refreshStore() },
-                            onSelectKind = { kind ->
-                                haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
-                                viewModel.selectKindFilter(kind)
-                            },
-                            onInstallClick = { item ->
-                                haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                                viewModel.prepareStoreInstall(item)
-                            },
+                            onSelectKind = { kind -> viewModel.selectKindFilter(kind) },
+                            onInstallClick = { item -> viewModel.prepareStoreInstall(item) },
                             onOpenRepo = { repoUrl ->
                                 if (repoUrl.startsWith("http")) {
                                     try {
@@ -465,7 +444,6 @@ fun PluginsLayout(
                             scopeMissing = record.manifest.supportsAppHook && missingScopes.isNotEmpty(),
                             hasConflict = conflicts.isNotEmpty(),
                             onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                                 searchExpanded = false
                                 selectedDetailPluginId = record.manifest.id
                             },
@@ -483,7 +461,6 @@ fun PluginsLayout(
                             installProgress = uiState.installingPlugins[item.id],
                             viewModel = viewModel,
                             onInstallClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.Confirm)
                                 searchExpanded = false
                                 viewModel.prepareStoreInstall(item)
                             },
@@ -846,6 +823,7 @@ private fun InstalledPluginCard(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 5.dp),
+        showIndication = true,
         onClick = onClick,
     ) {
         Column(
@@ -953,6 +931,7 @@ private fun StorePluginCard(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 5.dp),
+        showIndication = true,
         onClick = onOpenRepo,
     ) {
         Column(
@@ -1314,10 +1293,7 @@ private fun PluginDetailBottomSheet(
         progressiveBlur = backdrop != null,
         startAction = {
             GlassIconButton(
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
-                    onDismiss()
-                },
+                onClick = onDismiss,
             ) {
                 Icon(
                     imageVector = closeIcon,
@@ -1328,10 +1304,7 @@ private fun PluginDetailBottomSheet(
         },
         endAction = {
             GlassIconButton(
-                onClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                    onDismiss()
-                },
+                onClick = onDismiss,
             ) {
                 Icon(
                     imageVector = okIcon,
@@ -1412,30 +1385,11 @@ private fun PluginDetailBottomSheet(
                         summary = statusText,
                         checked = record.enabled,
                         onCheckedChange = { enabled ->
-                            haptic.performHapticFeedback(HapticFeedbackType.Confirm)
                             viewModel.onTogglePluginEnabled(record, enabled) { removed, retained ->
                                 showScopeCleanupToasts(context, removed, retained)
                             }
                         },
                     )
-
-                    if (missingScope) {
-                        ArrowPreference(
-                            title = stringResource(R.string.plugins_request_scope),
-                            summary = concreteTargets.joinToString(", "),
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                                viewModel.requestScope(concreteTargets) { ok, info ->
-                                    val msg = if (ok) {
-                                        context.getString(R.string.plugins_scope_requested)
-                                    } else {
-                                        context.getString(R.string.plugins_scope_failed, info)
-                                    }
-                                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
-                                }
-                            },
-                        )
-                    }
 
                     if (conflicts.isNotEmpty()) {
                         Box(
