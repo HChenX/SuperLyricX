@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
@@ -280,9 +281,11 @@ class MainActivity : ComponentActivity() {
             }
         }
         val scrollBehavior = MiuixScrollBehavior()
+        val sidebarListState = rememberLazyListState()
         val pagerState = LocalPagerState.current
         val handlePagerChange = LocalHandlePagerChange.current
         val backdrop = rememberBlurBackdrop()
+        val sidebarBackdrop = rememberBlurBackdrop()
 
         Scaffold(modifier = modifier.fillMaxSize()) {
             CompositionLocalProvider(LocalGlassBackdrop provides backdrop) {
@@ -300,29 +303,44 @@ class MainActivity : ComponentActivity() {
                             topBar = {
                                 GlassTopAppBar(
                                     title = stringResource(R.string.app_name),
-                                    progressiveBlur = backdrop != null,
-                                    backdrop = backdrop,
+                                    isContentScrolled = sidebarListState.canScrollBackward,
+                                    expandable = false,
+                                    progressiveBlur = sidebarBackdrop != null,
+                                    backdrop = sidebarBackdrop,
                                     scrollBehavior = scrollBehavior,
                                 )
                             },
                             popupHost = {},
                         ) { paddingValues ->
-                            LazyColumn(
+                            Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(paddingValues)
-                                    .overScrollVertical()
-                                    .scrollEndHaptic()
-                                    .nestedScroll(scrollBehavior.nestedScrollConnection)
+                                    .then(if (sidebarBackdrop != null) Modifier.layerBackdrop(sidebarBackdrop) else Modifier),
                             ) {
-                                item {
-                                    Card(modifier = Modifier.padding(top = 12.dp)) {
-                                        navigationItems.forEach { item ->
-                                            BasicComponent(
-                                                title = stringResource(item.labelRes),
-                                                onClick = { handlePagerChange(true, item.index) },
-                                                holdDownState = pagerState.currentPage == item.index,
-                                            )
+                                LazyColumn(
+                                    state = sidebarListState,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .overScrollVertical(
+                                            onOffsetChanged = { scrollBehavior.state.overscrollOffset = it },
+                                        )
+                                        .scrollEndHaptic()
+                                        .nestedScroll(scrollBehavior.nestedScrollConnection),
+                                    contentPadding = PaddingValues(
+                                        top = paddingValues.calculateTopPadding(),
+                                        bottom = paddingValues.calculateBottomPadding() + 12.dp,
+                                    ),
+                                    overscrollEffect = null,
+                                ) {
+                                    item {
+                                        Card(modifier = Modifier.padding(top = 12.dp)) {
+                                            navigationItems.forEach { item ->
+                                                BasicComponent(
+                                                    title = stringResource(item.labelRes),
+                                                    onClick = { handlePagerChange(true, item.index) },
+                                                    holdDownState = pagerState.currentPage == item.index,
+                                                )
+                                            }
                                         }
                                     }
                                 }

@@ -104,7 +104,7 @@ internal fun ApiPanelPeekHeader(
                 val (statusText, statusBg, statusFg) = when {
                     paused -> Triple(stringResource(R.string.api_status_paused), colorScheme.tertiaryContainer, colorScheme.onTertiaryContainer)
                     state.eventType == "STOP" && state.playbackState != null ->
-                        Triple(stringResource(R.string.api_status_stop), Color(0xFFE53935).copy(alpha = 0.2f), Color(0xFFD32F2F))
+                        Triple(stringResource(R.string.api_status_stop), colorScheme.errorContainer, colorScheme.error)
                     state.eventType == "FULL" || state.eventType == "STATE" ->
                         Triple(stringResource(R.string.api_status_streaming), colorScheme.primaryContainer, colorScheme.onPrimaryContainer)
                     else -> Triple(stringResource(R.string.api_status_standby), colorScheme.tertiaryContainer, colorScheme.onTertiaryContainer)
@@ -173,7 +173,7 @@ internal fun ApiMonitorSummaryCard(
                     fontSize = 12.sp,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.SemiBold,
-                    color = if (available) colorScheme.primary else Color.Red,
+                    color = if (available) colorScheme.primary else colorScheme.error,
                 )
             }
             Spacer(Modifier.height(6.dp))

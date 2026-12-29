@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
@@ -117,6 +118,7 @@ fun HomeLayout(
     val glassBackdrop = LocalGlassBackdrop.current ?: backdrop
     val blurActive = backdrop != null
     val scrollBehavior = MiuixScrollBehavior()
+    val listState = rememberLazyListState()
 
     var launcherHidden by remember { mutableStateOf(LauncherIconController.isHidden(context)) }
     var showAuddKeyDialog by remember { mutableStateOf(false) }
@@ -149,6 +151,7 @@ fun HomeLayout(
         topBar = {
             GlassTopAppBar(
                 title = stringResource(R.string.app_name),
+                isContentScrolled = listState.canScrollBackward,
                 expandable = !isWideScreen,
                 progressiveBlur = blurActive,
                 backdrop = backdrop,
@@ -159,10 +162,13 @@ fun HomeLayout(
     ) { pv ->
         Box(modifier = if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier) {
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .fillMaxSize()
                     .scrollEndHaptic()
-                    .overScrollVertical()
+                    .overScrollVertical(
+                        onOffsetChanged = { scrollBehavior.state.overscrollOffset = it },
+                    )
                     .nestedScroll(scrollBehavior.nestedScrollConnection),
                 contentPadding = PaddingValues(
                     top = pv.calculateTopPadding(),
@@ -554,17 +560,17 @@ private fun StatusRow(
         )
         Spacer(Modifier.width(12.dp))
         val badgeBg = when (resolvedTone) {
-            StatusBadgeTone.WARN -> Color(0xFFE53935).copy(alpha = 0.16f)
-            StatusBadgeTone.AMBER -> Color(0xFFFF8F00).copy(alpha = 0.18f)
-            StatusBadgeTone.SUCCESS -> Color(0xFF2E7D32).copy(alpha = 0.16f)
-            StatusBadgeTone.PRIMARY -> colorScheme.primaryContainer.copy(alpha = 0.7f)
+            StatusBadgeTone.WARN -> colorScheme.errorContainer
+            StatusBadgeTone.AMBER -> colorScheme.tertiaryContainer
+            StatusBadgeTone.SUCCESS -> colorScheme.primaryContainer
+            StatusBadgeTone.PRIMARY -> colorScheme.secondaryContainer
             StatusBadgeTone.PLAIN -> Color.Transparent
         }
         val textColor = when (resolvedTone) {
-            StatusBadgeTone.WARN -> Color(0xFFD32F2F)
-            StatusBadgeTone.AMBER -> Color(0xFFE65100)
-            StatusBadgeTone.SUCCESS -> Color(0xFF2E7D32)
-            StatusBadgeTone.PRIMARY -> colorScheme.onPrimaryContainer
+            StatusBadgeTone.WARN -> colorScheme.error
+            StatusBadgeTone.AMBER -> colorScheme.onTertiaryContainer
+            StatusBadgeTone.SUCCESS -> colorScheme.onPrimaryContainer
+            StatusBadgeTone.PRIMARY -> colorScheme.primary
             StatusBadgeTone.PLAIN -> colorScheme.onSurface
         }
         Box(

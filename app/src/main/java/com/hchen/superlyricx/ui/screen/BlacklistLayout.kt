@@ -26,6 +26,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -72,6 +73,7 @@ import com.hchen.superlyricx.data.BlacklistAppItem
 import com.hchen.superlyricx.data.InstalledAppRepository
 import com.hchen.superlyricx.service.config.SlxPrefs
 import com.hchen.superlyricx.ui.data.LocalViewModel
+import com.hchen.superlyricx.ui.data.UIConstants
 import com.hchen.superlyricx.ui.effect.rememberBlurBackdrop
 import com.hchen.superlyricx.ui.navigation.GlassBackNavigationIcon
 import com.hchen.superlyricx.ui.navigation.LocalNavigator
@@ -259,11 +261,12 @@ fun BlacklistLayout(
     val cardColor = CardDefaults.defaultColors().color
     val cardCorner = CardDefaults.CornerRadius
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(colorScheme.surface),
     ) {
+        val isWideScreen = UIConstants.isWideScreen(maxWidth.value, maxHeight.value)
         // Only record the outer dropdown blur layer while the menu is open so normal scrolling
         // and miuix-nav transitions don't pay for two nested full-screen RenderEffect passes.
         Box(
@@ -278,7 +281,7 @@ fun BlacklistLayout(
                     GlassTopAppBar(
                         title = stringResource(R.string.blacklist_title),
                         isContentScrolled = listState.canScrollBackward,
-                        expandable = true,
+                        expandable = !isWideScreen,
                         progressiveBlur = blurActive,
                         backdrop = backdrop,
                         scrollBehavior = scrollBehavior,
@@ -341,7 +344,9 @@ fun BlacklistLayout(
                             state = listState,
                             modifier = Modifier
                                 .fillMaxSize()
-                                .overScrollVertical()
+                                .overScrollVertical(
+                                    onOffsetChanged = { scrollBehavior.state.overscrollOffset = it },
+                                )
                                 .scrollEndHaptic()
                                 .nestedScroll(scrollBehavior.nestedScrollConnection),
                             contentPadding = PaddingValues(top = topPadding, bottom = bottomPadding),

@@ -140,6 +140,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassBottomSheet
+import top.yukonga.miuix.kmp.glass.GlassCard
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassDialogButton
 import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
@@ -230,6 +231,10 @@ fun PluginsLayout(
                 ).show()
             }
         }
+    }
+
+    LaunchedEffect(subPagerState.currentPage) {
+        scrollBehavior.state.overscrollOffset = 0f
     }
 
     LaunchedEffect(mainPagerState.currentPage) {
@@ -617,7 +622,9 @@ private fun InstalledPluginsPage(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .overScrollVertical()
+                .overScrollVertical(
+                    onOffsetChanged = { scrollBehavior.state.overscrollOffset = it },
+                )
                 .scrollEndHaptic()
                 .nestedScroll(scrollBehavior.nestedScrollConnection),
             contentPadding = PaddingValues(top = topPadding, bottom = bottomPadding),
@@ -688,7 +695,9 @@ private fun StorePluginsPage(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .overScrollVertical()
+                .overScrollVertical(
+                    onOffsetChanged = { scrollBehavior.state.overscrollOffset = it },
+                )
                 .scrollEndHaptic()
                 .nestedScroll(scrollBehavior.nestedScrollConnection),
             contentPadding = PaddingValues(top = topPadding, bottom = bottomPadding),
@@ -798,11 +807,11 @@ private fun RiskDisclaimerCard() {
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 6.dp),
+        colors = CardDefaults.defaultColors(color = colorScheme.errorContainer),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Color(0xFFE65100).copy(alpha = 0.08f))
                 .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -810,12 +819,12 @@ private fun RiskDisclaimerCard() {
                 text = stringResource(R.string.plugins_risk_banner_title),
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color(0xFFD84315),
+                color = colorScheme.error,
             )
             Text(
                 text = stringResource(R.string.plugins_risk_banner_body),
                 fontSize = 12.sp,
-                color = colorScheme.onSurfaceVariantSummary,
+                color = colorScheme.onErrorContainer,
                 lineHeight = 17.sp,
             )
         }
@@ -912,15 +921,15 @@ private fun InstalledPluginCard(
             ) {
                 SmallBadge(
                     text = kindLabel(manifest.kind),
-                    bg = colorScheme.primaryContainer.copy(alpha = 0.7f),
-                    fg = colorScheme.onPrimaryContainer,
+                    bg = colorScheme.secondaryContainer,
+                    fg = colorScheme.onSecondaryContainer,
                 )
                 SmallBadge(text = statusText, bg = statusBg, fg = statusFg)
                 if (hasConflict) {
                     SmallBadge(
                         text = stringResource(R.string.plugins_status_conflict),
-                        bg = Color(0xFFFF8F00).copy(alpha = 0.20f),
-                        fg = Color(0xFFE65100),
+                        bg = colorScheme.errorContainer,
+                        fg = colorScheme.error,
                     )
                 }
                 if (manifest.targetPackages.isNotEmpty()) {
@@ -1015,8 +1024,8 @@ private fun StorePluginCard(
             ) {
                 SmallBadge(
                     text = kindLabel(item.kind),
-                    bg = colorScheme.primaryContainer.copy(alpha = 0.7f),
-                    fg = colorScheme.onPrimaryContainer,
+                    bg = colorScheme.secondaryContainer,
+                    fg = colorScheme.onSecondaryContainer,
                 )
                 val targets = item.targetPackages.takeIf { it.isNotEmpty() }?.joinToString(", ")
                     ?: stringResource(R.string.plugins_any_app)
@@ -1146,7 +1155,7 @@ private fun StoreInstallActionButton(
     }
     Box(
         modifier = buttonModifier
-            .background(if (canInstall) colorScheme.primary else colorScheme.surfaceContainerHigh)
+            .background(if (canInstall) colorScheme.primary else colorScheme.secondaryContainer)
             .clickable(enabled = canInstall, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -1154,7 +1163,7 @@ private fun StoreInstallActionButton(
             text = actionLabel,
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
-            color = if (canInstall) colorScheme.onPrimary else colorScheme.onSurfaceVariantSummary,
+            color = if (canInstall) colorScheme.onPrimary else colorScheme.onSecondaryContainer,
             maxLines = 1,
             softWrap = false,
         )
@@ -1223,22 +1232,21 @@ private fun PluginRiskConfirmDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFFFF8F00).copy(alpha = 0.14f))
+                        .background(colorScheme.errorContainer)
                         .padding(10.dp),
                 ) {
                     Text(
                         text = stringResource(R.string.plugins_conflict_install_warning, summary),
                         fontSize = 12.sp,
-                        color = Color(0xFFD84315),
+                        color = colorScheme.onErrorContainer,
                         lineHeight = 17.sp,
                         textAlign = TextAlign.Start,
                     )
                 }
             }
 
-            Card(
+            GlassCard(
                 modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.defaultColors(color = colorScheme.surfaceContainer),
             ) {
                 Column(
                     modifier = Modifier
@@ -1347,7 +1355,6 @@ private fun PluginDetailBottomSheet(
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
-    val sheetCardColors = CardDefaults.defaultColors(color = colorScheme.surfaceContainer)
 
     GlassBottomSheet(
         show = show && record != null,
@@ -1373,9 +1380,8 @@ private fun PluginDetailBottomSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             // Card 1: Plugin overview, enable toggle, scope action, and diagnostic warnings
-            Card(
+            GlassCard(
                 modifier = Modifier.fillMaxWidth(),
-                colors = sheetCardColors,
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
@@ -1415,8 +1421,8 @@ private fun PluginDetailBottomSheet(
                             ) {
                                 SmallBadge(
                                     text = kindLabel(manifest.kind),
-                                    bg = colorScheme.primaryContainer.copy(alpha = 0.7f),
-                                    fg = colorScheme.onPrimaryContainer,
+                                    bg = colorScheme.secondaryContainer,
+                                    fg = colorScheme.onSecondaryContainer,
                                 )
                                 SmallBadge(text = statusText, bg = statusBg, fg = statusFg)
                             }
@@ -1440,13 +1446,13 @@ private fun PluginDetailBottomSheet(
                                 .fillMaxWidth()
                                 .padding(start = 16.dp, end = 16.dp, bottom = 14.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFFFF8F00).copy(alpha = 0.14f))
+                                .background(colorScheme.errorContainer)
                                 .padding(10.dp),
                         ) {
                             Text(
                                 text = stringResource(R.string.plugins_conflict_install_warning, formatConflictList(conflicts)),
                                 fontSize = 12.sp,
-                                color = Color(0xFFD84315),
+                                color = colorScheme.onErrorContainer,
                                 lineHeight = 17.sp,
                                 textAlign = TextAlign.Start,
                             )
@@ -1459,7 +1465,7 @@ private fun PluginDetailBottomSheet(
                                 .fillMaxWidth()
                                 .padding(start = 16.dp, end = 16.dp, bottom = 14.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFFE53935).copy(alpha = 0.12f))
+                                .background(colorScheme.errorContainer)
                                 .padding(10.dp),
                         ) {
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1467,13 +1473,13 @@ private fun PluginDetailBottomSheet(
                                     text = stringResource(R.string.plugins_last_error),
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = Color(0xFFD32F2F),
+                                    color = colorScheme.error,
                                 )
                                 Text(
                                     text = runtimeState.lastError,
                                     fontSize = 12.sp,
                                     fontFamily = FontFamily.Monospace,
-                                    color = colorScheme.onSurface,
+                                    color = colorScheme.onErrorContainer,
                                     lineHeight = 17.sp,
                                 )
                             }
@@ -1482,15 +1488,14 @@ private fun PluginDetailBottomSheet(
                 }
             }
 
-            // Card 2: Declarative plugin settings grouped cleanly inside a Miuix Card
+            // Card 2: Declarative plugin settings grouped cleanly inside a Miuix GlassCard
             if (manifest.settingsSchema.isNotEmpty()) {
                 SmallTitle(
                     text = stringResource(R.string.plugins_settings_section),
                     insideMargin = SheetSectionTitleMargin,
                 )
-                Card(
+                GlassCard(
                     modifier = Modifier.fillMaxWidth(),
-                    colors = sheetCardColors,
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         manifest.settingsSchema.forEach { schema ->
@@ -1510,9 +1515,8 @@ private fun PluginDetailBottomSheet(
                 text = stringResource(R.string.plugins_info_section),
                 insideMargin = SheetSectionTitleMargin,
             )
-            Card(
+            GlassCard(
                 modifier = Modifier.fillMaxWidth(),
-                colors = sheetCardColors,
             ) {
                 Column(
                     modifier = Modifier
@@ -1534,9 +1538,8 @@ private fun PluginDetailBottomSheet(
                 text = stringResource(R.string.plugins_manage_section),
                 insideMargin = SheetSectionTitleMargin,
             )
-            Card(
+            GlassCard(
                 modifier = Modifier.fillMaxWidth(),
-                colors = sheetCardColors,
             ) {
                 Column(
                     modifier = Modifier
@@ -1613,12 +1616,9 @@ private fun PluginDetailBottomSheet(
                             onRequestUninstall()
                         },
                         modifier = Modifier.fillMaxWidth(),
-                        role = GlassDialogButtonRole.Normal,
+                        role = GlassDialogButtonRole.Destructive,
                     ) {
-                        DialogButtonLabel(
-                            text = stringResource(R.string.plugins_uninstall),
-                            color = Color(0xFFD32F2F),
-                        )
+                        DialogButtonLabel(stringResource(R.string.plugins_uninstall))
                     }
                 }
             }
@@ -1671,14 +1671,14 @@ private fun PluginMetadataFields(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(colorScheme.surfaceContainerHigh)
+                                .background(colorScheme.secondaryContainer)
                                 .padding(horizontal = 8.dp, vertical = 3.dp),
                         ) {
                             Text(
                                 text = perm,
                                 fontSize = 11.sp,
                                 fontFamily = FontFamily.Monospace,
-                                color = colorScheme.onSurface,
+                                color = colorScheme.onSecondaryContainer,
                                 maxLines = 1,
                                 softWrap = false,
                             )
@@ -1734,14 +1734,14 @@ private fun TargetAppsSection(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
-                        .background(colorScheme.surfaceContainerHigh)
+                        .background(colorScheme.secondaryContainer)
                         .padding(horizontal = 8.dp, vertical = 4.dp),
                 ) {
                     Text(
                         text = pkg,
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace,
-                        color = colorScheme.onSurface,
+                        color = colorScheme.onSecondaryContainer,
                         lineHeight = 15.sp,
                     )
                 }
@@ -1972,9 +1972,8 @@ private fun ScopeRequestConfirmDialog(
                 textAlign = TextAlign.Start,
                 modifier = Modifier.fillMaxWidth(),
             )
-            Card(
+            GlassCard(
                 modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.defaultColors(color = colorScheme.surfaceContainer),
             ) {
                 Column(
                     modifier = Modifier
@@ -2118,7 +2117,7 @@ private fun UninstallConfirmDialog(
                         onConfirm()
                     },
                     modifier = Modifier.weight(1f),
-                    role = GlassDialogButtonRole.Primary,
+                    role = GlassDialogButtonRole.Destructive,
                 ) {
                     DialogButtonLabel(stringResource(R.string.plugins_uninstall))
                 }
@@ -2130,12 +2129,10 @@ private fun UninstallConfirmDialog(
 @Composable
 private fun DialogButtonLabel(
     text: String,
-    color: Color = Color.Unspecified,
 ) {
     Text(
         text = text,
         style = MiuixTheme.textStyles.button,
-        color = color,
         maxLines = 1,
         softWrap = false,
         overflow = TextOverflow.Ellipsis,
@@ -2252,23 +2249,23 @@ private fun statusBadgeColors(
 ): Triple<String, Color, Color> = when {
     !record.enabled -> Triple(
         stringResource(R.string.plugins_status_disabled),
-        colorScheme.surfaceContainerHigh,
-        colorScheme.onSurfaceVariantSummary,
+        colorScheme.tertiaryContainer,
+        colorScheme.onTertiaryContainer,
     )
     runtimeState?.status == PluginRuntimeStatus.FAULTED -> Triple(
         stringResource(R.string.plugins_status_faulted),
-        Color(0xFFE53935).copy(alpha = 0.16f),
-        Color(0xFFD32F2F),
+        colorScheme.errorContainer,
+        colorScheme.error,
     )
     scopeMissing -> Triple(
         stringResource(R.string.plugins_status_scope_needed),
-        Color(0xFFFF8F00).copy(alpha = 0.16f),
-        Color(0xFFE65100),
+        colorScheme.errorContainer,
+        colorScheme.onErrorContainer,
     )
     else -> Triple(
         stringResource(R.string.plugins_status_loaded),
-        Color(0xFF2E7D32).copy(alpha = 0.16f),
-        Color(0xFF2E7D32),
+        colorScheme.primaryContainer,
+        colorScheme.onPrimaryContainer,
     )
 }
 
