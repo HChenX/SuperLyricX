@@ -89,7 +89,7 @@ import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Music1
+import top.yukonga.miuix.kmp.icon.symbol.Music
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
@@ -108,7 +108,7 @@ internal fun ApiLyricPlayerView(
     var isUserBrowsing by remember { mutableStateOf(false) }
     val lyricListState = rememberLazyListState()
     val isUserDragging by lyricListState.interactionSource.collectIsDraggedAsState()
-    val musicIcon = remember { MiuixIcons.Symbol.Music1.toImageVector() }
+    val musicIcon = remember { MiuixIcons.Symbol.Music.toImageVector() }
 
     LaunchedEffect(isUserDragging) {
         if (isUserDragging) isUserBrowsing = true

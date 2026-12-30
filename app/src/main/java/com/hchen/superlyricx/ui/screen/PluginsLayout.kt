@@ -914,7 +914,7 @@ private fun InstalledPluginCard(
     runtimeState: PluginRuntimeState?,
     scopeMissing: Boolean,
     hasConflict: Boolean,
-    availableUpdate: StorePluginItem? = null,
+    availableUpdate: StorePluginItem?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {

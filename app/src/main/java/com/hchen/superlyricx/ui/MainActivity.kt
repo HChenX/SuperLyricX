@@ -101,10 +101,10 @@ import top.yukonga.miuix.kmp.glass.GlassNavigationBar
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Desktop
+import top.yukonga.miuix.kmp.icon.symbol.Home
 import top.yukonga.miuix.kmp.icon.symbol.GridView
 import top.yukonga.miuix.kmp.icon.symbol.Info
-import top.yukonga.miuix.kmp.icon.symbol.Music1
+import top.yukonga.miuix.kmp.icon.symbol.Music
 import top.yukonga.miuix.kmp.nav.core.NavCornerClipMode
 import top.yukonga.miuix.kmp.nav.core.NavDisplay
 import top.yukonga.miuix.kmp.nav.core.NavDisplayEffects
@@ -461,10 +461,9 @@ class MainActivity : ComponentActivity() {
 
     private val navigationItems by lazy {
         listOf(
-            // Miuix 0.9.5-rc06 outline Home (house) symbol (normalized to Home in later snapshots).
-            NavigationItemData(UIConstants.HOME_PAGE_INDEX, R.string.home, MiuixIcons.Symbol.Desktop.toImageVector()),
+            NavigationItemData(UIConstants.HOME_PAGE_INDEX, R.string.home, MiuixIcons.Symbol.Home.toImageVector()),
             NavigationItemData(UIConstants.PLUGINS_PAGE_INDEX, R.string.plugins, MiuixIcons.Symbol.GridView.toImageVector()),
-            NavigationItemData(UIConstants.API_PAGE_INDEX, R.string.api, MiuixIcons.Symbol.Music1.toImageVector()),
+            NavigationItemData(UIConstants.API_PAGE_INDEX, R.string.api, MiuixIcons.Symbol.Music.toImageVector()),
             NavigationItemData(UIConstants.ABOUT_PAGE_INDEX, R.string.about, MiuixIcons.Symbol.Info.toImageVector()),
         )
     }
