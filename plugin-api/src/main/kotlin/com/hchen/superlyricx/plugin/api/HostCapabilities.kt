@@ -163,6 +163,25 @@ interface PluginConfig {
 }
 
 /**
+ * Per-plugin isolated persistent key-value cache managed by SuperLyricX.
+ *
+ * Stored under SuperLyricX's own cache directory (isolated per `pluginId`), with atomic writes,
+ * automatic expiration, size bounding, and automatic cleanup when the user clears module caches
+ * or uninstalls the plugin.
+ *
+ * Keys may be any non-blank string (hashed internally by the host). Values are capped at the
+ * host's per-entry payload limit (typically 512 KB).
+ */
+interface PluginCache {
+    fun getString(key: String): String?
+    fun putString(key: String, value: String)
+    fun getBytes(key: String): ByteArray?
+    fun putBytes(key: String, value: ByteArray)
+    fun remove(key: String)
+    fun clear()
+}
+
+/**
  * Unified diagnostic logger tagged with the plugin's ID.
  */
 interface PluginLogger {

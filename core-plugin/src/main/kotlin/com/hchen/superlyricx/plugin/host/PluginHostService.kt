@@ -30,11 +30,13 @@ import android.os.IBinder
 import android.os.Parcel
 import android.os.Process
 import android.util.Log
+import com.hchen.superlyricx.network.cache.LyricCacheStore
 import com.hchen.superlyricx.plugin.api.CoreEngineFacade
 import com.hchen.superlyricx.plugin.api.CoreFetchQuery
 import com.hchen.superlyricx.plugin.api.CoreFetchResult
 import com.hchen.superlyricx.plugin.api.LyricFormatHint
 import com.hchen.superlyricx.plugin.api.LyricResolverPlugin
+import com.hchen.superlyricx.plugin.api.PluginCache
 import com.hchen.superlyricx.plugin.api.PluginConfig
 import com.hchen.superlyricx.plugin.api.PluginHttpClient
 import com.hchen.superlyricx.plugin.api.PluginLogger
@@ -47,6 +49,7 @@ import com.hchen.superlyricx.plugin.api.TrackResolveContext
 import com.hchen.superlyricx.plugin.api.TrackSnapshot
 import com.hchen.superlyricx.plugin.bridge.AndroidPluginLogger
 import com.hchen.superlyricx.plugin.bridge.KernelPluginLyricParser
+import com.hchen.superlyricx.plugin.bridge.LyricStorePluginCache
 import com.hchen.superlyricx.plugin.bridge.OkHttpPluginHttpClient
 import com.hchen.superlyricx.plugin.bridge.PrefsPluginConfig
 import com.hchen.superlyricx.plugin.fault.PluginCircuitBreaker
@@ -82,10 +85,12 @@ class PluginHostService : Service() {
         val instance: LyricResolverPlugin,
         val loadedSlxp: SlxpClassLoaderFactory.LoadedSlxp,
         val config: PluginConfig,
+        val cache: PluginCache,
         val logger: PluginLogger,
     )
 
     private val httpClient: PluginHttpClient = OkHttpPluginHttpClient()
+    private val cacheStore: LyricCacheStore by lazy { LyricCacheStore(cacheDir) }
     private val circuitBreaker = PluginCircuitBreaker()
     private val loadedResolvers = CopyOnWriteArrayList<LoadedResolverEntry>()
     private val resolveExecutor: ExecutorService = Executors.newCachedThreadPool { r ->
@@ -240,6 +245,7 @@ class PluginHostService : Service() {
                 val clazz = loaded.classLoader.loadClass(entryClass)
                 val instance = clazz.getDeclaredConstructor().newInstance() as LyricResolverPlugin
                 val config = PrefsPluginConfig(id, configPrefs, writable = true)
+                val cache = LyricStorePluginCache(id, cacheStore)
                 val logger = AndroidPluginLogger(id)
                 val facade = RemoteCoreEngineFacade(id) { latestCoreCallback }
                 val ctx = object : ResolverPluginContext {
@@ -248,6 +254,7 @@ class PluginHostService : Service() {
                     override val http: PluginHttpClient = httpClient
                     override val parser: PluginLyricParser = KernelPluginLyricParser
                     override val config: PluginConfig = config
+                    override val cache: PluginCache = cache
                     override val logger: PluginLogger = logger
                     override val core: CoreEngineFacade = facade
                     override fun openAsset(path: String): InputStream? = loaded.openAsset(path)
@@ -259,6 +266,7 @@ class PluginHostService : Service() {
                         instance = instance,
                         loadedSlxp = loaded,
                         config = config,
+                        cache = cache,
                         logger = logger,
                     )
                 )
@@ -301,6 +309,7 @@ class PluginHostService : Service() {
                 override val http: PluginHttpClient = httpClient
                 override val parser: PluginLyricParser = KernelPluginLyricParser
                 override val config: PluginConfig = entry.config
+                override val cache: PluginCache = entry.cache
                 override val logger: PluginLogger = entry.logger
             }
 

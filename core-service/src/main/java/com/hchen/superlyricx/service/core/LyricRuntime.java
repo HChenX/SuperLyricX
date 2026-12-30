@@ -136,6 +136,8 @@ public final class LyricRuntime {
     @Nullable
     private final LyricCacheStore mCacheStore;
     @NonNull
+    private final MultiSourceLyricFetcher mLyricFetcher;
+    @NonNull
     private final PluginCoordinator mPluginCoordinator;
     @NonNull
     private final UniversalLyricEngine mUniversalEngine;
@@ -168,7 +170,7 @@ public final class LyricRuntime {
         File cacheDir = resolveSystemCacheDir(context);
         this.mCacheStore = cacheDir != null ? new LyricCacheStore(cacheDir) : null;
 
-        MultiSourceLyricFetcher lyricFetcher = MultiSourceLyricFetcher.createDefault(mCacheStore);
+        this.mLyricFetcher = MultiSourceLyricFetcher.createDefault(mCacheStore);
         RecognitionOrchestrator recognizer = RecognitionOrchestrator.createDefault(
             () -> mSettingsSupplier.get().getAuddApiKey(),
             mCacheStore
@@ -181,7 +183,7 @@ public final class LyricRuntime {
         );
 
         this.mUniversalEngine = new UniversalLyricEngine(
-            lyricFetcher,
+            mLyricFetcher,
             recognizer,
             new com.hchen.superlyricx.audio.ProgressiveCaptureController(),
             uid -> SystemAudioCapturer.INSTANCE.openForUid(uid, mContext),
@@ -275,6 +277,7 @@ public final class LyricRuntime {
     }
 
     public boolean clearCaches() {
+        mLyricFetcher.clearMemoryCache();
         return mCacheStore == null || mCacheStore.clearAll();
     }
 

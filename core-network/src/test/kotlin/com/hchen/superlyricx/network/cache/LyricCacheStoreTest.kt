@@ -75,4 +75,36 @@ class LyricCacheStoreTest {
         assertFalse(store.putSync(LyricCacheStore.NS_NETEASE, "../escape", "data"))
         assertNull(store.getBytes(LyricCacheStore.NS_NETEASE, "../escape"))
     }
+
+    @Test
+    fun `track index roundtrips, self-heals on corruption, and clears cleanly`(@TempDir tempDir: File) {
+        val store = LyricCacheStore(tempDir)
+        val key = "晴天\u0000周杰伦\u0000135"
+        store.putTrackIndex(key, "QQ", "0039MnYb0qxYhV")
+        store.flushPendingWrites()
+
+        val entry = store.getTrackIndex(key)
+        assertEquals(LyricCacheStore.TrackIndexEntry("QQ", "0039MnYb0qxYhV"), entry)
+
+        store.deleteTrackIndex(key)
+        assertNull(store.getTrackIndex(key))
+
+        // Corrupt entry without newline separator should be treated as miss and deleted
+        assertTrue(store.putSync(LyricCacheStore.NS_TRACK_INDEX, LyricCacheStore.hashKey(key), "corrupt_no_newline"))
+        assertNull(store.getTrackIndex(key))
+    }
+
+    @Test
+    fun `clearNamespace removes only targeted plugin namespace`(@TempDir tempDir: File) {
+        val store = LyricCacheStore(tempDir)
+        val nsA = LyricCacheStore.pluginNamespace("com.example.a")
+        val nsB = LyricCacheStore.pluginNamespace("com.example.b")
+
+        assertTrue(store.putSync(nsA, "k1", "valA"))
+        assertTrue(store.putSync(nsB, "k1", "valB"))
+        assertTrue(store.clearNamespace(nsA))
+
+        assertNull(store.getText(nsA, "k1"))
+        assertEquals("valB", store.getText(nsB, "k1"))
+    }
 }

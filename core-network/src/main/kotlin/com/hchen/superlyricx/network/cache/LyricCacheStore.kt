@@ -112,20 +112,55 @@ class LyricCacheStore @JvmOverloads constructor(
     fun getText(namespace: String, key: String): String? =
         getBytes(namespace, key)?.toString(StandardCharsets.UTF_8)
 
+    data class TrackIndexEntry(
+        val catalog: String,
+        val providerKey: String,
+    )
+
     fun getVerifiedOffset(trackKey: String): Long? {
-        val hashed = sha256Key(trackKey)
+        val hashed = hashKey(trackKey)
         return getText(NAMESPACE_VERIFIED_OFFSET, hashed)?.trim()?.toLongOrNull()
     }
 
     fun putVerifiedOffset(trackKey: String, offsetMs: Long) {
-        val hashed = sha256Key(trackKey)
+        val hashed = hashKey(trackKey)
         putAsync(NAMESPACE_VERIFIED_OFFSET, hashed, offsetMs.toString())
     }
 
-    private fun sha256Key(raw: String): String {
-        val digest = java.security.MessageDigest.getInstance("SHA-256")
-            .digest(raw.toByteArray(StandardCharsets.UTF_8))
-        return digest.joinToString("") { "%02x".format(it) }
+    fun getTrackIndex(trackKey: String): TrackIndexEntry? {
+        if (trackKey.isBlank()) return null
+        val hashed = hashKey(trackKey)
+        val raw = getText(NS_TRACK_INDEX, hashed) ?: return null
+        val sep = raw.indexOf('\n')
+        if (sep <= 0 || sep >= raw.lastIndex) {
+            delete(NS_TRACK_INDEX, hashed)
+            return null
+        }
+        val catalog = raw.substring(0, sep).trim()
+        val providerKey = raw.substring(sep + 1).trim()
+        if (catalog.isEmpty() || providerKey.isEmpty()) {
+            delete(NS_TRACK_INDEX, hashed)
+            return null
+        }
+        return TrackIndexEntry(catalog, providerKey)
+    }
+
+    fun putTrackIndex(trackKey: String, catalog: String, providerKey: String) {
+        if (trackKey.isBlank() || catalog.isBlank() || providerKey.isBlank()) return
+        putAsync(NS_TRACK_INDEX, hashKey(trackKey), "$catalog\n$providerKey")
+    }
+
+    fun deleteTrackIndex(trackKey: String) {
+        if (trackKey.isBlank()) return
+        delete(NS_TRACK_INDEX, hashKey(trackKey))
+    }
+
+    /** Blocks until all previously enqueued [putAsync] operations finish. */
+    fun flushPendingWrites() {
+        try {
+            writeExecutor.submit {}.get(5L, TimeUnit.SECONDS)
+        } catch (_: Throwable) {
+        }
     }
 
     fun getBytes(namespace: String, key: String, nowMs: Long = System.currentTimeMillis()): ByteArray? {
@@ -164,6 +199,15 @@ class LyricCacheStore @JvmOverloads constructor(
                 Files.deleteIfExists(target.toPath())
             } catch (_: IOException) {
             }
+        }
+    }
+
+    fun clearNamespace(namespace: String): Boolean {
+        val safeNs = sanitizeSegment(namespace) ?: return false
+        synchronized(writeLock) {
+            val dir = File(File(cacheRootDir, ROOT_SUBDIR), safeNs)
+            if (!dir.exists()) return true
+            return deleteTree(dir, keepRoot = false)
         }
     }
 
@@ -299,9 +343,25 @@ class LyricCacheStore @JvmOverloads constructor(
         const val NS_QQ = "QQ"
         const val NS_LRCLIB = "LrcLib"
         const val NS_RECOGNITION = "Recognition"
+        const val NS_TRACK_INDEX = "TrackIndex"
         const val NAMESPACE_VERIFIED_OFFSET = "VerifiedOffset"
+        const val NS_PLUGIN_PREFIX = "plugin_"
 
         private val SAFE_SEGMENT = Regex("^[A-Za-z0-9._-]+$")
         private val SAFE_KEY = Regex("^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$")
+
+        @JvmStatic
+        fun hashKey(raw: String): String {
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+                .digest(raw.toByteArray(StandardCharsets.UTF_8))
+            return digest.joinToString("") { "%02x".format(it) }
+        }
+
+        @JvmStatic
+        fun pluginNamespace(pluginId: String): String {
+            val safe = pluginId.trim().replace(Regex("[^A-Za-z0-9._-]"), "_")
+            val suffix = if (safe.isEmpty() || safe == "." || safe == "..") hashKey(pluginId) else safe
+            return "$NS_PLUGIN_PREFIX$suffix"
+        }
     }
 }

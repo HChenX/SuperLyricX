@@ -32,9 +32,11 @@ import com.hchen.superlyricx.kernel.model.LyricWord
 import com.hchen.superlyricx.kernel.pipeline.LyricFormat
 import com.hchen.superlyricx.kernel.pipeline.LyricPipeline
 import com.hchen.superlyricx.kernel.pipeline.LyricRequest
+import com.hchen.superlyricx.network.cache.LyricCacheStore
 import com.hchen.superlyricx.network.http.HttpClients
 import com.hchen.superlyricx.network.http.readBytesBounded
 import com.hchen.superlyricx.plugin.api.LyricFormatHint
+import com.hchen.superlyricx.plugin.api.PluginCache
 import com.hchen.superlyricx.plugin.api.PluginConfig
 import com.hchen.superlyricx.plugin.api.PluginDexCache
 import com.hchen.superlyricx.plugin.api.PluginDexKitProvider
@@ -481,5 +483,48 @@ class AndroidPluginLogger(
 
     override fun e(message: String, throwable: Throwable?) {
         sink?.invoke(Log.ERROR, "[$pluginId] $message", throwable) ?: Log.e(tag, message, throwable)
+    }
+}
+
+/**
+ * Per-plugin isolated persistent cache backed by [LyricCacheStore] under `plugin_<pluginId>`.
+ *
+ * Arbitrary caller keys are SHA-256 hashed before hitting disk so plugins can freely compose
+ * keys containing Unicode titles, URLs, query parameters, or config flags without path issues.
+ * Writes are synchronous and atomic so read-your-writes always holds inside resolver worker threads.
+ */
+class LyricStorePluginCache(
+    pluginId: String,
+    private val store: LyricCacheStore,
+) : PluginCache {
+    private val namespace: String = LyricCacheStore.pluginNamespace(pluginId)
+
+    override fun getString(key: String): String? {
+        if (key.isBlank()) return null
+        return store.getText(namespace, LyricCacheStore.hashKey(key))
+    }
+
+    override fun putString(key: String, value: String) {
+        if (key.isBlank()) return
+        store.putSync(namespace, LyricCacheStore.hashKey(key), value)
+    }
+
+    override fun getBytes(key: String): ByteArray? {
+        if (key.isBlank()) return null
+        return store.getBytes(namespace, LyricCacheStore.hashKey(key))
+    }
+
+    override fun putBytes(key: String, value: ByteArray) {
+        if (key.isBlank() || value.isEmpty()) return
+        store.putSync(namespace, LyricCacheStore.hashKey(key), value)
+    }
+
+    override fun remove(key: String) {
+        if (key.isBlank()) return
+        store.delete(namespace, LyricCacheStore.hashKey(key))
+    }
+
+    override fun clear() {
+        store.clearNamespace(namespace)
     }
 }

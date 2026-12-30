@@ -21,7 +21,9 @@
 
 package com.hchen.superlyricx.plugin
 
+import com.hchen.superlyricx.network.cache.LyricCacheStore
 import com.hchen.superlyricx.plugin.bridge.FilePluginDexCache
+import com.hchen.superlyricx.plugin.bridge.LyricStorePluginCache
 import com.hchen.superlyricx.plugin.fault.PluginCircuitBreaker
 import com.hchen.superlyricx.plugin.fault.PluginRuntimeStatus
 import com.hchen.superlyricx.plugin.format.InstalledPluginRecord
@@ -30,8 +32,10 @@ import com.hchen.superlyricx.plugin.format.PluginManifest
 import com.hchen.superlyricx.plugin.format.ScopeConflictDetector
 import com.hchen.superlyricx.plugin.format.SlxpArchiveValidator
 import com.hchen.superlyricx.plugin.loader.HostApiFilteringClassLoader
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -455,6 +459,38 @@ class CorePluginUnitTest {
             "bad_hook_entry.slxp",
         )
         assertTrue(hookWithResolverEntry is SlxpArchiveValidator.ValidationResult.Invalid)
+    }
+
+    @Test
+    fun lyricStorePluginCacheIsolatesPluginsAndSupportsArbitraryKeys() {
+        val store = LyricCacheStore(tempDir.resolve("plugin_cache_root").toFile())
+        val cacheA = LyricStorePluginCache("com.example.slx.alpha", store)
+        val cacheB = LyricStorePluginCache("com.example.slx.beta", store)
+
+        val unicodeKey = "周杰伦 - 晴天 (Live) | trans=true & url=https://api.example.com/v1?id=42"
+        assertNull(cacheA.getString(unicodeKey))
+
+        cacheA.putString(unicodeKey, "[00:01.00]故事的小黄花")
+        cacheB.putString(unicodeKey, "[00:01.00]Other plugin lyric")
+        cacheA.putBytes("raw/bin:key", byteArrayOf(1, 2, 3, 4))
+
+        assertEquals("[00:01.00]故事的小黄花", cacheA.getString(unicodeKey))
+        assertEquals("[00:01.00]Other plugin lyric", cacheB.getString(unicodeKey))
+        assertArrayEquals(byteArrayOf(1, 2, 3, 4), cacheA.getBytes("raw/bin:key"))
+
+        // Remove single key in A only
+        cacheA.remove("raw/bin:key")
+        assertNull(cacheA.getBytes("raw/bin:key"))
+        assertEquals("[00:01.00]故事的小黄花", cacheA.getString(unicodeKey))
+
+        // Clearing A (or uninstalling A) must not touch B
+        cacheA.clear()
+        assertNull(cacheA.getString(unicodeKey))
+        assertEquals("[00:01.00]Other plugin lyric", cacheB.getString(unicodeKey))
+
+        // Global clearAll clears remaining plugin caches too
+        assertTrue(store.clearAll())
+        assertNull(cacheB.getString(unicodeKey))
     }
 
     private fun buildZip(name: String, entries: Map<String, ByteArray>): File {

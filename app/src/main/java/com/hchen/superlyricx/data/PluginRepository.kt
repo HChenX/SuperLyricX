@@ -28,6 +28,7 @@ import android.os.ParcelFileDescriptor
 import android.util.Log
 import androidx.core.content.edit
 import com.hchen.superlyricx.BuildConfig
+import com.hchen.superlyricx.network.cache.LyricCacheStore
 import com.hchen.superlyricx.plugin.format.InstalledPluginRecord
 import com.hchen.superlyricx.plugin.format.ScopeConflictDetector
 import com.hchen.superlyricx.plugin.format.SlxpArchiveValidator
@@ -233,6 +234,10 @@ class PluginRepository(
                 }
             }
             clearPluginConfig(pluginId)
+            try {
+                LyricCacheStore(context.cacheDir).clearNamespace(LyricCacheStore.pluginNamespace(pluginId))
+            } catch (_: Throwable) {
+            }
         }
         persistRegistry(remaining)
         return ScopeCleanupResult(remaining, removedScopes, retainedScopes)

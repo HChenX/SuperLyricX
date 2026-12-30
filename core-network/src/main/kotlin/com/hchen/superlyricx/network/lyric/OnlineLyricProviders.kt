@@ -26,6 +26,7 @@ import com.hchen.superlyricx.kernel.catalog.LyricCatalog
 import com.hchen.superlyricx.kernel.decode.PayloadBytes
 import com.hchen.superlyricx.kernel.decode.QrcCipher
 import com.hchen.superlyricx.kernel.identity.TrackIdentity
+import com.hchen.superlyricx.kernel.model.LyricDoc
 import com.hchen.superlyricx.kernel.outcome.LyricOutcome
 import com.hchen.superlyricx.kernel.pipeline.LyricFormat
 import com.hchen.superlyricx.kernel.pipeline.LyricPipeline
@@ -51,11 +52,24 @@ interface OnlineLyricProvider {
     val catalog: LyricCatalog
     val supportsWordTimed: Boolean get() = false
     fun fetch(identity: TrackIdentity, cache: LyricCacheStore?): LyricOutcome
+
+    /**
+     * Pure local disk-cache lookup by provider-specific key (0 network requests).
+     * Returns `null` if the entry is absent, expired, or corrupt.
+     */
+    fun fetchFromCache(providerKey: String, identity: TrackIdentity, cache: LyricCacheStore): LyricDoc? = null
+
+    /**
+     * Extracts the cacheable provider key from a resolved [LyricDoc] produced by this provider,
+     * or `null` if the result cannot be indexed for cache-only replay.
+     */
+    fun extractCacheKey(doc: LyricDoc, identity: TrackIdentity): String? = null
 }
 
 /**
  * Multi-source online lyric recall with strict scoring, word-by-word quality preference,
- * and non-falsifying outcome semantics.
+ * two-level local caching (in-memory LRU + metadata-to-provider track index), and
+ * non-falsifying outcome semantics.
  *
  * Default priority favors word-by-word providers first (QQ QRC -> KuGou KRC -> NetEase -> LRCLIB).
  * Never turns a search miss, network error, or parse failure into [LyricOutcome.NoLyrics].
@@ -64,9 +78,76 @@ class MultiSourceLyricFetcher(
     private val providers: List<OnlineLyricProvider> = defaultProviders(),
     private val cache: LyricCacheStore? = null,
 ) {
+    private val memoryCacheLock = Any()
+    private val memoryCache = object : LinkedHashMap<String, LyricDoc>(24, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, LyricDoc>?): Boolean =
+            size > MEMORY_CACHE_MAX_ENTRIES
+    }
+
+    fun clearMemoryCache() {
+        synchronized(memoryCacheLock) {
+            memoryCache.clear()
+        }
+    }
+
     fun fetch(identity: TrackIdentity, isCancelled: () -> Boolean = { false }): LyricOutcome {
         if (identity.title.isBlank() && identity.catalogId == null) {
             return LyricOutcome.Unsupported("empty identity")
+        }
+
+        val trackKey = trackIndexKey(identity)
+        val memKey = memoryLookupKey(identity, trackKey)
+
+        // 1. Hot in-memory LRU cache (0 disk I/O, 0 crypto, 0 network).
+        if (memKey != null) {
+            getFromMemoryCache(memKey)?.let { cachedDoc ->
+                NetworkDiag.d(
+                    TAG,
+                    "Memory LRU cache hit: title=\"${identity.title}\" lines=${cachedDoc.lines.size}",
+                )
+                return LyricOutcome.Success(cachedDoc)
+            }
+        }
+
+        // 2. Local disk track-index lookup before any network search (0 network, works offline).
+        val diskCache = cache
+        if (diskCache != null) {
+            val directCatalog = identity.catalogId
+            if (directCatalog != null) {
+                val directProvider = providers.firstOrNull { it.catalog == directCatalog.catalog }
+                val directDoc = directProvider?.let {
+                    runCatching { it.fetchFromCache(directCatalog.rawId, identity, diskCache) }.getOrNull()
+                }
+                if (directDoc != null && !directDoc.isEmpty) {
+                    NetworkDiag.d(
+                        TAG,
+                        "Direct catalog disk cache hit: provider=${directProvider.name} id=${directCatalog.rawId} lines=${directDoc.lines.size}",
+                    )
+                    putInMemoryCache(memKey, trackKey, directDoc)
+                    if (trackKey != null) {
+                        diskCache.putTrackIndex(trackKey, directCatalog.catalog.name, directCatalog.rawId)
+                    }
+                    return LyricOutcome.Success(directDoc)
+                }
+            } else if (trackKey != null) {
+                val indexed = diskCache.getTrackIndex(trackKey)
+                if (indexed != null) {
+                    val indexedProvider = providers.firstOrNull { it.catalog.name == indexed.catalog }
+                    val cachedDoc = indexedProvider?.let {
+                        runCatching { it.fetchFromCache(indexed.providerKey, identity, diskCache) }.getOrNull()
+                    }
+                    if (cachedDoc != null && !cachedDoc.isEmpty) {
+                        NetworkDiag.d(
+                            TAG,
+                            "TrackIndex disk cache hit (0 network): provider=${indexedProvider.name} key=${indexed.providerKey} lines=${cachedDoc.lines.size}",
+                        )
+                        putInMemoryCache(memKey, trackKey, cachedDoc)
+                        return LyricOutcome.Success(cachedDoc)
+                    }
+                    // Underlying lyric cache expired, evicted, or corrupted; drop stale index and re-search.
+                    diskCache.deleteTrackIndex(trackKey)
+                }
+            }
         }
 
         val preferredCatalog = identity.catalogId?.catalog
@@ -84,7 +165,7 @@ class MultiSourceLyricFetcher(
 
         var explicitNoLyrics: LyricOutcome.NoLyrics? = null
         var lastFailure: Throwable? = null
-        var lineOnlyFallback: LyricOutcome.Success? = null
+        var lineOnlyFallback: Pair<OnlineLyricProvider, LyricOutcome.Success>? = null
 
         for (idx in ordered.indices) {
             if (isCancelled()) return LyricOutcome.TransientFailure(null)
@@ -98,10 +179,17 @@ class MultiSourceLyricFetcher(
                         TAG,
                         "Provider ${provider.name} matched: lines=${outcome.doc.lines.size} wordTimed=$hasWords",
                     )
-                    if (hasWords) return outcome
-                    if (lineOnlyFallback == null) lineOnlyFallback = outcome
+                    if (hasWords) {
+                        recordResolvedSuccess(provider, outcome.doc, memKey, trackKey, identity)
+                        return outcome
+                    }
+                    if (lineOnlyFallback == null) lineOnlyFallback = provider to outcome
                     val hasMoreWordProviders = ordered.drop(idx + 1).any { it.supportsWordTimed }
-                    if (!hasMoreWordProviders) return lineOnlyFallback
+                    if (!hasMoreWordProviders) {
+                        val (winner, fallbackOutcome) = lineOnlyFallback
+                        recordResolvedSuccess(winner, fallbackOutcome.doc, memKey, trackKey, identity)
+                        return fallbackOutcome
+                    }
                 }
 
                 is LyricOutcome.NoLyrics -> {
@@ -120,7 +208,11 @@ class MultiSourceLyricFetcher(
             }
         }
 
-        if (lineOnlyFallback != null) return lineOnlyFallback
+        if (lineOnlyFallback != null) {
+            val (winner, fallbackOutcome) = lineOnlyFallback
+            recordResolvedSuccess(winner, fallbackOutcome.doc, memKey, trackKey, identity)
+            return fallbackOutcome
+        }
 
         if (explicitNoLyrics != null && lastFailure == null) {
             return explicitNoLyrics
@@ -128,8 +220,38 @@ class MultiSourceLyricFetcher(
         return LyricOutcome.TransientFailure(lastFailure)
     }
 
+    private fun recordResolvedSuccess(
+        provider: OnlineLyricProvider,
+        doc: LyricDoc,
+        memKey: String?,
+        trackKey: String?,
+        identity: TrackIdentity,
+    ) {
+        putInMemoryCache(memKey, trackKey, doc)
+        if (cache != null && trackKey != null) {
+            val providerKey = provider.extractCacheKey(doc, identity)
+            if (!providerKey.isNullOrBlank()) {
+                cache.putTrackIndex(trackKey, provider.catalog.name, providerKey)
+            }
+        }
+    }
+
+    private fun getFromMemoryCache(key: String): LyricDoc? = synchronized(memoryCacheLock) {
+        memoryCache[key]
+    }
+
+    private fun putInMemoryCache(memKey: String?, trackKey: String?, doc: LyricDoc) {
+        if (doc.isEmpty) return
+        synchronized(memoryCacheLock) {
+            if (memKey != null) memoryCache[memKey] = doc
+            if (trackKey != null) memoryCache["trk:$trackKey"] = doc
+        }
+    }
+
     companion object {
         private const val TAG = "LyricFetcher"
+        private const val MEMORY_CACHE_MAX_ENTRIES = 16
+        private val WHITESPACE_REGEX = Regex("\\s+")
 
         @JvmStatic
         fun createDefault(cache: LyricCacheStore? = null): MultiSourceLyricFetcher =
@@ -141,6 +263,21 @@ class MultiSourceLyricFetcher(
             NeteaseLyricProvider(client),
             LrcLibLyricProvider(client),
         )
+
+        internal fun trackIndexKey(identity: TrackIdentity): String? {
+            val title = identity.title.trim().lowercase(Locale.ROOT).replace(WHITESPACE_REGEX, " ")
+            if (title.isEmpty()) return null
+            val artist = identity.artist.trim().lowercase(Locale.ROOT).replace(WHITESPACE_REGEX, " ")
+            val durationBucket = if (identity.durationMs > 0L) (identity.durationMs + 1_000L) / 2_000L else 0L
+            if (artist.isEmpty() && durationBucket == 0L) return null
+            return "$title\u0000$artist\u0000$durationBucket"
+        }
+
+        private fun memoryLookupKey(identity: TrackIdentity, trackKey: String?): String? {
+            val cat = identity.catalogId
+            if (cat != null) return "cat:${cat.catalog.name}:${cat.rawId}"
+            return trackKey?.let { "trk:$it" }
+        }
     }
 }
 
@@ -150,6 +287,23 @@ class QqLyricProvider(
     override val name: String = "QQMusic"
     override val catalog: LyricCatalog = LyricCatalog.QQ
     override val supportsWordTimed: Boolean = true
+
+    override fun extractCacheKey(doc: LyricDoc, identity: TrackIdentity): String? =
+        doc.lyricId?.removePrefix("qq:")?.takeIf { it.isNotBlank() }
+
+    override fun fetchFromCache(providerKey: String, identity: TrackIdentity, cache: LyricCacheStore): LyricDoc? {
+        val cached = cache.getText(LyricCacheStore.NS_QQ, providerKey) ?: return null
+        return try {
+            val data = JSONObject(cached)
+            parseQqData(data, providerKey, identity) ?: run {
+                cache.delete(LyricCacheStore.NS_QQ, providerKey)
+                null
+            }
+        } catch (_: Throwable) {
+            cache.delete(LyricCacheStore.NS_QQ, providerKey)
+            null
+        }
+    }
 
     override fun fetch(identity: TrackIdentity, cache: LyricCacheStore?): LyricOutcome {
         val directMid = CatalogIds.lyricId(identity, LyricCatalog.QQ, CatalogIds::qqMid)
@@ -165,25 +319,8 @@ class QqLyricProvider(
             val cached = cache?.getText(LyricCacheStore.NS_QQ, mid)
             try {
                 val data = cached?.let { JSONObject(it) } ?: fetchLyricData(mid, songId) ?: continue
-                val lyricRaw = data.optString("lyric", "")
-                if (lyricRaw.isEmpty()) continue
-                val mainText = decryptField(lyricRaw) ?: continue
-                val transText = runCatching { decryptField(data.optString("trans", "")) }.getOrNull()
-                val romaText = runCatching { decryptField(data.optString("roma", "")) }.getOrNull()
-
-                val doc = LyricPipeline.parse(
-                    LyricRequest(
-                        format = LyricFormat.QRC,
-                        text = mainText,
-                        translationText = transText,
-                        phoneticText = romaText,
-                        title = identity.title,
-                        artist = identity.artist,
-                        durationMs = identity.durationMs,
-                        lyricId = "qq:$mid",
-                    )
-                )
-                if (doc != null && !doc.isEmpty) {
+                val doc = parseQqData(data, mid, identity)
+                if (doc != null) {
                     if (cached == null) cache?.putAsync(LyricCacheStore.NS_QQ, mid, data.toString())
                     return LyricOutcome.Success(doc)
                 }
@@ -194,6 +331,26 @@ class QqLyricProvider(
             }
         }
         return LyricOutcome.TransientFailure(lastError)
+    }
+
+    private fun parseQqData(data: JSONObject, mid: String, identity: TrackIdentity): LyricDoc? {
+        val lyricRaw = data.optString("lyric", "")
+        if (lyricRaw.isEmpty()) return null
+        val mainText = decryptField(lyricRaw) ?: return null
+        val transText = runCatching { decryptField(data.optString("trans", "")) }.getOrNull()
+        val romaText = runCatching { decryptField(data.optString("roma", "")) }.getOrNull()
+        return LyricPipeline.parse(
+            LyricRequest(
+                format = LyricFormat.QRC,
+                text = mainText,
+                translationText = transText,
+                phoneticText = romaText,
+                title = identity.title,
+                artist = identity.artist,
+                durationMs = identity.durationMs,
+                lyricId = "qq:$mid",
+            )
+        )?.takeIf { !it.isEmpty }
     }
 
     private fun decryptField(raw: String): String? {
@@ -408,6 +565,16 @@ class KuGouLyricProvider(
     override val catalog: LyricCatalog = LyricCatalog.KUGOU
     override val supportsWordTimed: Boolean = true
 
+    override fun extractCacheKey(doc: LyricDoc, identity: TrackIdentity): String? =
+        doc.lyricId?.removePrefix("kugou:")?.takeIf { it.isNotBlank() && it != "kw" }
+
+    override fun fetchFromCache(providerKey: String, identity: TrackIdentity, cache: LyricCacheStore): LyricDoc? {
+        val cached = cache.getText(LyricCacheStore.NS_KUGOU, providerKey) ?: return null
+        val parsed = tryParseKrc(cached, identity, "kugou:$providerKey")
+        if (parsed == null) cache.delete(LyricCacheStore.NS_KUGOU, providerKey)
+        return parsed
+    }
+
     override fun fetch(identity: TrackIdentity, cache: LyricCacheStore?): LyricOutcome {
         val hashes = ArrayList<String>()
         CatalogIds.lyricId(identity, LyricCatalog.KUGOU, CatalogIds::kugouHash)?.let { hashes += it }
@@ -566,6 +733,21 @@ class NeteaseLyricProvider(
     override val catalog: LyricCatalog = LyricCatalog.NETEASE
     override val supportsWordTimed: Boolean = false
 
+    override fun extractCacheKey(doc: LyricDoc, identity: TrackIdentity): String? =
+        doc.lyricId?.removePrefix("netease:")?.takeIf { it.isNotBlank() }
+
+    override fun fetchFromCache(providerKey: String, identity: TrackIdentity, cache: LyricCacheStore): LyricDoc? {
+        val cached = cache.getText(LyricCacheStore.NS_NETEASE, providerKey) ?: return null
+        val payload = runCatching { JSONObject(cached) }.getOrNull()
+        if (payload == null || !hasMainChannel(payload)) {
+            cache.delete(LyricCacheStore.NS_NETEASE, providerKey)
+            return null
+        }
+        val doc = parseNeteasePayload(payload, providerKey, identity)
+        if (doc == null) cache.delete(LyricCacheStore.NS_NETEASE, providerKey)
+        return doc
+    }
+
     override fun fetch(identity: TrackIdentity, cache: LyricCacheStore?): LyricOutcome {
         val directId = CatalogIds.lyricId(identity, LyricCatalog.NETEASE, CatalogIds::neteaseSongId)
         val songIds = if (directId != null) {
@@ -582,27 +764,8 @@ class NeteaseLyricProvider(
                 sawNoLyrics = true
                 continue
             }
-            val main = lyricText(payload, "yrc").ifBlank { lyricText(payload, "lrc") }
-            if (main.isBlank()) continue
-            val trans = lyricText(payload, "ytlrc").ifBlank { lyricText(payload, "tlyric") }
-            val roma = lyricText(payload, "yromalrc").ifBlank { lyricText(payload, "romalrc") }
-
-            val doc = runCatching {
-                LyricPipeline.parse(
-                    LyricRequest(
-                        format = LyricFormat.GENERAL,
-                        text = main,
-                        translationText = trans.ifBlank { null },
-                        phoneticText = roma.ifBlank { null },
-                        title = identity.title,
-                        artist = identity.artist,
-                        durationMs = identity.durationMs,
-                        lyricId = "netease:$songId",
-                    )
-                )
-            }.getOrNull()
-
-            if (doc != null && !doc.isEmpty) {
+            val doc = parseNeteasePayload(payload, songId.toString(), identity)
+            if (doc != null) {
                 return LyricOutcome.Success(doc)
             }
         }
@@ -611,6 +774,27 @@ class NeteaseLyricProvider(
         } else {
             LyricOutcome.TransientFailure(null)
         }
+    }
+
+    private fun parseNeteasePayload(payload: JSONObject, songId: String, identity: TrackIdentity): LyricDoc? {
+        val main = lyricText(payload, "yrc").ifBlank { lyricText(payload, "lrc") }
+        if (main.isBlank()) return null
+        val trans = lyricText(payload, "ytlrc").ifBlank { lyricText(payload, "tlyric") }
+        val roma = lyricText(payload, "yromalrc").ifBlank { lyricText(payload, "romalrc") }
+        return runCatching {
+            LyricPipeline.parse(
+                LyricRequest(
+                    format = LyricFormat.GENERAL,
+                    text = main,
+                    translationText = trans.ifBlank { null },
+                    phoneticText = roma.ifBlank { null },
+                    title = identity.title,
+                    artist = identity.artist,
+                    durationMs = identity.durationMs,
+                    lyricId = "netease:$songId",
+                )
+            )
+        }.getOrNull()?.takeIf { !it.isEmpty }
     }
 
     private fun fetchPayload(songId: Long, cache: LyricCacheStore?): JSONObject? {
@@ -742,31 +926,38 @@ class LrcLibLyricProvider(
     override val catalog: LyricCatalog = LyricCatalog.LRCLIB
     override val supportsWordTimed: Boolean = false
 
+    override fun extractCacheKey(doc: LyricDoc, identity: TrackIdentity): String? =
+        if (identity.title.isBlank()) null else cacheKeyFor(identity)
+
+    override fun fetchFromCache(providerKey: String, identity: TrackIdentity, cache: LyricCacheStore): LyricDoc? {
+        val cached = cache.getText(LyricCacheStore.NS_LRCLIB, providerKey) ?: return null
+        val obj = runCatching { JSONObject(cached) }.getOrNull()
+        val synced = obj?.optString("syncedLyrics", "").orEmpty()
+        if (synced.isNotBlank()) {
+            val doc = runCatching {
+                LyricPipeline.parse(
+                    LyricRequest(
+                        format = LyricFormat.GENERAL,
+                        text = synced,
+                        title = identity.title,
+                        artist = identity.artist,
+                        durationMs = identity.durationMs,
+                        lyricId = "lrclib:$providerKey",
+                    )
+                )
+            }.getOrNull()
+            if (doc != null && !doc.isEmpty) return doc
+        }
+        cache.delete(LyricCacheStore.NS_LRCLIB, providerKey)
+        return null
+    }
+
     override fun fetch(identity: TrackIdentity, cache: LyricCacheStore?): LyricOutcome {
         if (identity.title.isBlank()) return LyricOutcome.Unsupported("lrclib: blank title")
-        val cacheKey = "${identity.title}_${identity.artist}_${identity.durationMs / 1000L}"
-            .replace(Regex("[^A-Za-z0-9._-]"), "_")
-            .take(80)
+        val cacheKey = cacheKeyFor(identity)
 
-        cache?.getText(LyricCacheStore.NS_LRCLIB, cacheKey)?.let { cached ->
-            val obj = runCatching { JSONObject(cached) }.getOrNull()
-            val synced = obj?.optString("syncedLyrics", "").orEmpty()
-            if (synced.isNotBlank()) {
-                val doc = runCatching {
-                    LyricPipeline.parse(
-                        LyricRequest(
-                            format = LyricFormat.GENERAL,
-                            text = synced,
-                            title = identity.title,
-                            artist = identity.artist,
-                            durationMs = identity.durationMs,
-                            lyricId = "lrclib:$cacheKey",
-                        )
-                    )
-                }.getOrNull()
-                if (doc != null && !doc.isEmpty) return LyricOutcome.Success(doc)
-            }
-            cache.delete(LyricCacheStore.NS_LRCLIB, cacheKey)
+        cache?.let { store ->
+            fetchFromCache(cacheKey, identity, store)?.let { return LyricOutcome.Success(it) }
         }
 
         val q = URLEncoder.encode(
@@ -832,6 +1023,11 @@ class LrcLibLyricProvider(
         }
         return LyricOutcome.TransientFailure(null)
     }
+
+    private fun cacheKeyFor(identity: TrackIdentity): String =
+        "${identity.title}_${identity.artist}_${identity.durationMs / 1000L}"
+            .replace(Regex("[^A-Za-z0-9._-]"), "_")
+            .take(80)
 }
 
 private fun formatScore(score: Double): String = String.format(Locale.US, "%.1f", score)

@@ -38,6 +38,8 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
 
 class RecognitionAndFetcherTest {
 
@@ -215,5 +217,81 @@ class RecognitionAndFetcherTest {
             .fetch(TrackIdentity("pkg", null, "Song", "Artist", 200_000L))
         assertTrue(out is LyricOutcome.Success)
         assertTrue((out as LyricOutcome.Success).doc.lines.first().words.isNotEmpty())
+    }
+
+    @Test
+    fun `fetcher serves hot memory LRU and cold disk TrackIndex with zero network calls`(@TempDir tempDir: File) {
+        val store = LyricCacheStore(tempDir)
+        var networkCalls = 0
+        var diskCacheCalls = 0
+
+        val provider = object : OnlineLyricProvider {
+            override val name = "MockQQ"
+            override val catalog = LyricCatalog.QQ
+            override val supportsWordTimed = true
+
+            override fun extractCacheKey(doc: LyricDoc, identity: TrackIdentity): String? =
+                doc.lyricId?.removePrefix("qq:")
+
+            override fun fetchFromCache(providerKey: String, identity: TrackIdentity, cache: LyricCacheStore): LyricDoc? {
+                diskCacheCalls++
+                val text = cache.getText(LyricCacheStore.NS_QQ, providerKey) ?: return null
+                return LyricDoc(
+                    lines = listOf(LyricLine(0L, 4_000L, text, words = listOf(LyricWord(text, 0L, 4_000L)))),
+                    title = identity.title,
+                    artist = identity.artist,
+                    durationMs = identity.durationMs,
+                    lyricId = "qq:$providerKey",
+                )
+            }
+
+            override fun fetch(identity: TrackIdentity, cache: LyricCacheStore?): LyricOutcome {
+                networkCalls++
+                val mid = "0039MnYb0qxYhV"
+                cache?.putAsync(LyricCacheStore.NS_QQ, mid, "故事的小黄花")
+                val doc = LyricDoc(
+                    lines = listOf(LyricLine(0L, 4_000L, "故事的小黄花", words = listOf(LyricWord("故事的小黄花", 0L, 4_000L)))),
+                    title = identity.title,
+                    artist = identity.artist,
+                    durationMs = identity.durationMs,
+                    lyricId = "qq:$mid",
+                )
+                return LyricOutcome.Success(doc)
+            }
+        }
+
+        val fetcher = MultiSourceLyricFetcher(providers = listOf(provider), cache = store)
+        val track = TrackIdentity("com.player", null, "晴天", "周杰伦", 269_000L)
+
+        // 1st call: cold miss -> 1 network call, populates memory LRU + disk TrackIndex
+        val first = fetcher.fetch(track)
+        assertTrue(first is LyricOutcome.Success)
+        assertEquals(1, networkCalls)
+        assertEquals(0, diskCacheCalls)
+
+        // 2nd call: hot memory LRU hit -> 0 network, 0 disk
+        val second = fetcher.fetch(track)
+        assertTrue(second is LyricOutcome.Success)
+        assertEquals(1, networkCalls)
+        assertEquals(0, diskCacheCalls)
+
+        // Simulate process restart / memory clear (flush async disk writes first)
+        store.flushPendingWrites()
+        fetcher.clearMemoryCache()
+
+        // 3rd call (slightly different duration within same 2s bucket): cold disk TrackIndex hit -> 0 network!
+        val third = fetcher.fetch(TrackIdentity("com.other", null, "  晴天 ", "周杰伦", 269_400L))
+        assertTrue(third is LyricOutcome.Success)
+        assertEquals("故事的小黄花", (third as LyricOutcome.Success).doc.lines.first().text)
+        assertEquals(1, networkCalls, "TrackIndex hit must not trigger any network search")
+        assertEquals(1, diskCacheCalls)
+
+        // Self-healing: delete underlying lyric file & clear memory -> stale TrackIndex dropped, falls back to network
+        store.delete(LyricCacheStore.NS_QQ, "0039MnYb0qxYhV")
+        fetcher.clearMemoryCache()
+        val fourth = fetcher.fetch(track)
+        assertTrue(fourth is LyricOutcome.Success)
+        assertEquals(2, networkCalls, "Missing underlying cache must self-heal via online fallback")
+        store.flushPendingWrites()
     }
 }

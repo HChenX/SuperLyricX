@@ -34,6 +34,7 @@ interface ResolverPluginContext {
     val http: PluginHttpClient
     val parser: PluginLyricParser
     val config: PluginConfig
+    val cache: PluginCache
     val logger: PluginLogger
     val core: CoreEngineFacade
 
@@ -52,6 +53,7 @@ interface TrackResolveContext {
     val http: PluginHttpClient
     val parser: PluginLyricParser
     val config: PluginConfig
+    val cache: PluginCache
     val logger: PluginLogger
 }
 
