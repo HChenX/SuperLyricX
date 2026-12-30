@@ -66,9 +66,13 @@ public class Application extends android.app.Application implements XposedServic
 
         XposedServiceHelper.registerListener(this);
 
-        if (!SuperLyric.isAvailable()) {
-            AndroidLog.logW(TAG, "SuperLyricX service unavailable; enable module in LSPosed and reboot");
-        }
+        Thread probe = new Thread(() -> {
+            if (!SuperLyric.isAvailable()) {
+                AndroidLog.logW(TAG, "SuperLyricX service unavailable; enable module in LSPosed and reboot");
+            }
+        }, "SLX-AvailabilityProbe");
+        probe.setDaemon(true);
+        probe.start();
     }
 
     @NonNull

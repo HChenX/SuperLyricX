@@ -37,7 +37,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -143,14 +142,17 @@ internal fun ApiMonitorSummaryCard(
     backdrop: LayerBackdrop?,
     cardBlend: List<BlendColorEntry>,
 ) {
-    val initialAvailable = remember { SuperLyric.isAvailable() }
-    val available by produceState(initialValue = initialAvailable) {
+    val serviceInfo by produceState(initialValue = false to 0) {
         while (true) {
+            value = withContext(Dispatchers.IO) {
+                val avail = SuperLyric.isAvailable()
+                val version = if (avail) SuperLyric.serverApiVersion() else 0
+                avail to version
+            }
             delay(5_000L)
-            value = withContext(Dispatchers.IO) { SuperLyric.isAvailable() }
         }
     }
-    val apiVersion = remember(available) { if (available) SuperLyric.serverApiVersion() else 0 }
+    val (available, apiVersion) = serviceInfo
 
     Card(
         modifier = Modifier

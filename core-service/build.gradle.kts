@@ -37,6 +37,7 @@ dependencies {
     implementation(libs.hooktool.kt)
     implementation(libs.hooktool.utils)
     implementation(libs.superlyricapi)
+    implementation(libs.superlyricapi.legacy)
     implementation(libs.annotation)
 
     testImplementation(platform(libs.junit.bom))

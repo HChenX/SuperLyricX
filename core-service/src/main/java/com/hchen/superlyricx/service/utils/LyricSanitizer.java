@@ -61,7 +61,7 @@ public final class LyricSanitizer {
         if (rawWords != null && !rawWords.isEmpty()) {
             cleanWords = validateWords(rawWords, cleanText, start, end);
         }
-        return new Line(cleanText, start, end, cleanWords, cleanTranslation, cleanPhonetic);
+        return new Line(cleanText, start, end, cleanWords, cleanTranslation, cleanPhonetic, line.isDuet());
     }
 
     @Nullable

@@ -21,7 +21,7 @@ gson = "2.15.0"
 json = "20261213"
 mmkv = "2.5.0"
 okhttp = "5.5.1"
-superlyricapi = "4.0"
+superlyricapi = "5.0"
 xxPermissions = "28.3"
 lyricsCore = "0.5.1"
 # Test
@@ -59,7 +59,8 @@ mmkv = { module = "com.tencent:mmkv", version.ref = "mmkv" }
 okhttp = { module = "com.squareup.okhttp3:okhttp", version.ref = "okhttp" }
 okhttp-brotli = { module = "com.squareup.okhttp3:okhttp-brotli", version.ref = "okhttp" }
 
-superlyricapi = { module = "com.github.HChenX:SuperLyricApi", version.ref = "superlyricapi" }
+superlyricapi = { module = "com.github.HChenX.SuperLyricApi:SuperLyricApi", version.ref = "superlyricapi" }
+superlyricapi-legacy = { module = "com.github.HChenX.SuperLyricApi:SuperLyricApiLegacy", version.ref = "superlyricapi" }
 xxpermissions = { module = "com.github.getActivity:XXPermissions", version.ref = "xxPermissions" }
 lyrics-core = { module = "com.mocharealm.accompanist:lyrics-core", version.ref = "lyricsCore" }
 

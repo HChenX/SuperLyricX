@@ -133,6 +133,10 @@ final class FrameBroadcaster {
         SlxLog.i(TAG, "Unregistered v4 listener: pkg=" + pkg + ", pid=" + pid);
     }
 
+    boolean isRegistered(@NonNull ILyricFrameListener listener) {
+        return listeners.containsKey(listener.asBinder());
+    }
+
     void broadcast(@NonNull byte[] frame) {
         if (listeners.isEmpty()) return;
         List<Entry> snapshot = new ArrayList<>(listeners.values());

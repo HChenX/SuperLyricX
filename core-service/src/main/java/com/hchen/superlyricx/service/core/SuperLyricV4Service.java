@@ -32,7 +32,7 @@ import com.hchen.superlyricapi.v4.ISuperLyricService;
 import com.hchen.superlyricx.service.config.SlxLog;
 
 /**
- * Pure 4.0 Binder facade (`super_lyric.v4`): resolves caller identity, checks access, and forwards to {@link LyricRuntime}.
+ * Pure 4.0/5.0 Binder facade (`super_lyric.v4`): resolves caller identity, checks access, and forwards to {@link LyricRuntime}.
  */
 public final class SuperLyricV4Service extends ISuperLyricService.Stub {
     private static final String TAG = "SLX-ServiceV4";
@@ -104,6 +104,17 @@ public final class SuperLyricV4Service extends ISuperLyricService.Stub {
     @Override
     public int getApiVersion() throws RemoteException {
         return canUseV4Binder() ? BuildConfig.API_VERSION : 0;
+    }
+
+    @Override
+    public boolean isListenerRegistered(ILyricFrameListener listener) throws RemoteException {
+        if (!canUseV4Binder() || listener == null) return false;
+        try {
+            return mCore.isFrameListenerRegistered(listener);
+        } catch (Throwable t) {
+            SlxLog.e(TAG, "isListenerRegistered failed", t);
+            return false;
+        }
     }
 
     private Caller caller() {

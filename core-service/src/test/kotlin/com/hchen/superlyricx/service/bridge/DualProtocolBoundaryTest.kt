@@ -28,6 +28,7 @@ import com.hchen.superlyricapi.SuperLyricLine
 import com.hchen.superlyricapi.model.Line
 import com.hchen.superlyricapi.model.Lyric
 import com.hchen.superlyricx.service.core.AccessPolicy
+import com.hchen.superlyricx.service.utils.LyricSanitizer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -116,10 +117,19 @@ class DualProtocolBoundaryTest {
     fun `access policy resolves system, module, v4, legacy, and unmarked apps`() {
         assertEquals(AccessPolicy.Level.BOTH, AccessPolicy.resolve(true, false, false, 0))
         assertEquals(AccessPolicy.Level.BOTH, AccessPolicy.resolve(false, true, false, 0))
+        assertEquals(AccessPolicy.Level.V4, AccessPolicy.resolve(false, false, true, 50))
         assertEquals(AccessPolicy.Level.V4, AccessPolicy.resolve(false, false, true, 40))
         assertEquals(AccessPolicy.Level.LEGACY, AccessPolicy.resolve(false, false, true, 36))
         assertEquals(AccessPolicy.Level.DENY, AccessPolicy.resolve(false, false, false, 40))
         assertEquals(AccessPolicy.Level.DENY, AccessPolicy.resolve(false, false, true, 20))
+    }
+
+    @Test
+    fun `sanitizer preserves SuperLyricApi 5x duet line flag`() {
+        val duetLine = Line("副声部对唱", 1_000L, 3_000L, null, "Duet translation", null, true)
+        val sanitized = LyricSanitizer.sanitizeLine(duetLine)
+        assertNotNull(sanitized)
+        assertTrue(sanitized!!.isDuet)
     }
 
     @Test

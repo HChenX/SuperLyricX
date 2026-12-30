@@ -26,6 +26,7 @@ import android.util.Log
 import com.hchen.superlyricapi.LyricListener
 import com.hchen.superlyricapi.LyricView
 import com.hchen.superlyricapi.Receiver
+import com.hchen.superlyricapi.SessionSnapshot
 import com.hchen.superlyricapi.SuperLyric
 import com.hchen.superlyricapi.model.Line
 import com.hchen.superlyricapi.model.Lyric
@@ -48,6 +49,7 @@ internal object ApiReceiverManager {
     val pausedFlow = MutableStateFlow(false)
 
     private const val TAG = "ApiReceiverManager"
+    private const val SOURCE_SERVICE_V5 = "super_lyric.v5"
     private const val SOURCE_SERVICE = "super_lyric.v4"
     private const val SOURCE_LEGACY = "super_lyric"
     private const val SOURCE_MOCK = "MockDebugPublisher"
@@ -61,11 +63,11 @@ internal object ApiReceiverManager {
     private val totalPackets = AtomicInteger(0)
     private val fullPackets = AtomicInteger(0)
     private val statePackets = AtomicInteger(0)
-    private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private val scope = CoroutineScope(Dispatchers.IO.limitedParallelism(1) + SupervisorJob())
     private val publishLock = Any()
 
     @Volatile
-    private var sourceLabel = SOURCE_SERVICE
+    private var sourceLabel = SOURCE_SERVICE_V5
 
     private val listener = object : LyricListener {
         override fun onLyric(view: LyricView) {
@@ -80,30 +82,44 @@ internal object ApiReceiverManager {
     }
 
     fun ensureRegistered() {
-        var registeredNow = false
-        try {
-            if (!SuperLyric.isAvailable()) return
-            val result = SuperLyric.receiver().register(listener)
-            registeredNow = result == Receiver.RegisterResult.OK
-        } catch (t: Throwable) {
-            Log.e(TAG, "Failed to register receiver", t)
+        scope.launch {
+            var registeredNow = false
+            try {
+                if (!SuperLyric.isAvailable()) return@launch
+                val result = SuperLyric.receiver().register(listener)
+                registeredNow = result == Receiver.RegisterResult.OK ||
+                    result == Receiver.RegisterResult.UNCONFIRMED
+            } catch (t: Throwable) {
+                Log.e(TAG, "Failed to register receiver", t)
+            }
+            if (registeredNow) {
+                sourceLabel = when (SuperLyric.status()) {
+                    SuperLyric.ServiceStatus.V5 -> SOURCE_SERVICE_V5
+                    SuperLyric.ServiceStatus.V4 -> SOURCE_SERVICE
+                    SuperLyric.ServiceStatus.LEGACY -> SOURCE_LEGACY
+                    else -> if (SuperLyric.serverApiVersion() > 0) SOURCE_SERVICE else SOURCE_LEGACY
+                }
+            }
+            pullLatestOnWorker(onComplete = null)
         }
-        if (registeredNow) {
-            sourceLabel = if (SuperLyric.serverApiVersion() > 0) SOURCE_SERVICE else SOURCE_LEGACY
-        }
-        pullLatest()
     }
 
     fun unregister() {
-        try {
-            SuperLyric.receiver().unregisterAll()
-        } catch (t: Throwable) {
-            Log.e(TAG, "Failed to unregister receiver", t)
+        scope.launch {
+            try {
+                val disconnected = SuperLyric.receiver().unregisterAll()
+                if (disconnected) {
+                    Log.d(TAG, "Unregistered receiver and disconnected")
+                }
+            } catch (t: Throwable) {
+                Log.e(TAG, "Failed to unregister receiver", t)
+            }
         }
     }
 
     private fun handleIncomingLyric(view: LyricView) {
         val time = LocalTime.now().format(TIME_FORMAT)
+        val capturedAt = if (view.capturedAtMs > 0L) view.capturedAtMs else SystemClock.elapsedRealtime()
         synchronized(publishLock) {
             val previous = receiverFlow.value.lyric
             val isFull = previous == null || view.lyric !== previous
@@ -121,6 +137,7 @@ internal object ApiReceiverManager {
                 packetSeq = seq,
                 fullCount = fullPackets.get(),
                 stateCount = statePackets.get(),
+                positionTimestamp = capturedAt,
             )
         }
     }
@@ -150,10 +167,17 @@ internal object ApiReceiverManager {
 
     fun pullLatest(onComplete: ((Boolean) -> Unit)? = null) {
         scope.launch {
-            try {
-                val view = SuperLyric.receiver().latest()
-                if (view != null) {
+            pullLatestOnWorker(onComplete)
+        }
+    }
+
+    private suspend fun pullLatestOnWorker(onComplete: ((Boolean) -> Unit)?) {
+        try {
+            when (val snapshot = SuperLyric.receiver().latest()) {
+                is SessionSnapshot.Active -> {
+                    val view = snapshot.view
                     val time = LocalTime.now().format(TIME_FORMAT)
+                    val capturedAt = if (view.capturedAtMs > 0L) view.capturedAtMs else SystemClock.elapsedRealtime()
                     synchronized(publishLock) {
                         val seq = totalPackets.incrementAndGet()
                         fullPackets.incrementAndGet()
@@ -169,22 +193,22 @@ internal object ApiReceiverManager {
                             packetSeq = seq,
                             fullCount = fullPackets.get(),
                             stateCount = statePackets.get(),
+                            positionTimestamp = capturedAt,
                         )
                     }
-                    withContext(Dispatchers.Main) { onComplete?.invoke(true) }
-                } else {
-                    val stop = SuperLyric.receiver().lastStop()
-                    if (stop != null) {
-                        handleIncomingStop(stop)
-                        withContext(Dispatchers.Main) { onComplete?.invoke(true) }
-                    } else {
-                        withContext(Dispatchers.Main) { onComplete?.invoke(false) }
-                    }
+                    if (onComplete != null) withContext(Dispatchers.Main) { onComplete(true) }
                 }
-            } catch (e: Throwable) {
-                Log.w(TAG, "Failed to pull latest lyric", e)
-                withContext(Dispatchers.Main) { onComplete?.invoke(false) }
+                is SessionSnapshot.Ended -> {
+                    handleIncomingStop(snapshot.stop)
+                    if (onComplete != null) withContext(Dispatchers.Main) { onComplete(true) }
+                }
+                SessionSnapshot.Idle, SessionSnapshot.Unavailable -> {
+                    if (onComplete != null) withContext(Dispatchers.Main) { onComplete(false) }
+                }
             }
+        } catch (e: Throwable) {
+            Log.w(TAG, "Failed to pull latest lyric", e)
+            if (onComplete != null) withContext(Dispatchers.Main) { onComplete(false) }
         }
     }
 

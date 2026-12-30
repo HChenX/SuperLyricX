@@ -21,6 +21,7 @@
 
 package com.hchen.superlyricx.service.core;
 
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
@@ -88,6 +89,7 @@ import java.util.function.Supplier;
  * Native SuperLyricApi publishers always take precedence over the universal metadata/audio engine.
  */
 @SuppressWarnings("deprecation") // 3.x boundary: SuperLyricData inbound/outbound conversion only
+@SuppressLint("RestrictedApi") // Server SPI: encodes/decodes SuperLyricApi wire Frame & State
 public final class LyricRuntime {
     private static final String TAG = "SLX-Runtime";
 
@@ -555,7 +557,8 @@ public final class LyricRuntime {
             PlaybackState state = session.playbackState;
             State snapshot = new State(cleanLyric.getId(), index, position,
                 mTracker.currentSpeed(),
-                PlaybackStates.toV4(state != null ? state.getState() : PlaybackState.STATE_NONE));
+                PlaybackStates.toV4(state != null ? state.getState() : PlaybackState.STATE_NONE),
+                SystemClock.elapsedRealtime());
             fullFrame = encode(Frame.full(cleanLyric, snapshot, packageName));
             if (fullFrame == null) return RESULT_PAYLOAD_TOO_LARGE;
 
@@ -917,6 +920,10 @@ public final class LyricRuntime {
 
     void unregisterFrameListener(@NonNull ILyricFrameListener listener, int pid, @NonNull String packageName) {
         mFrames.unregister(listener, pid, packageName);
+    }
+
+    boolean isFrameListenerRegistered(@NonNull ILyricFrameListener listener) {
+        return mFrames.isRegistered(listener);
     }
 
     @Nullable
@@ -1361,7 +1368,8 @@ public final class LyricRuntime {
             index,
             Math.max(0L, position),
             speed,
-            PlaybackStates.toV4(state != null ? state.getState() : PlaybackState.STATE_NONE)
+            PlaybackStates.toV4(state != null ? state.getState() : PlaybackState.STATE_NONE),
+            SystemClock.elapsedRealtime()
         );
     }
 

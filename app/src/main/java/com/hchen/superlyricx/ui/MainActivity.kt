@@ -84,7 +84,9 @@ import com.hchen.superlyricx.ui.viewmodel.MainViewModel
 import com.hchen.superlyricx.ui.viewmodel.MainViewModelFactory
 import com.hchen.superlyricx.ui.viewmodel.PluginViewModel
 import com.hchen.superlyricx.ui.viewmodel.PluginViewModelFactory
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Badge
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
@@ -156,7 +158,7 @@ class MainActivity : ComponentActivity() {
 
         var showUnavailable by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) {
-            if (!SuperLyric.isAvailable()) showUnavailable = true
+            if (!withContext(Dispatchers.IO) { SuperLyric.isAvailable() }) showUnavailable = true
         }
 
         CompositionLocalProvider(
