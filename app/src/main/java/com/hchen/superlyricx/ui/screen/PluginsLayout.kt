@@ -29,10 +29,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -82,6 +84,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -127,6 +130,7 @@ import com.hchen.superlyricx.ui.viewmodel.PluginInstallStage
 import com.hchen.superlyricx.ui.viewmodel.PluginUiState
 import com.hchen.superlyricx.ui.viewmodel.PluginViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Badge
@@ -199,7 +203,7 @@ fun PluginsLayout(
 
     val isCurrentTabScrolled by remember(subPagerState, installedListState, storeListState) {
         derivedStateOf {
-            if (subPagerState.currentPage == 0) installedListState.canScrollBackward
+            if (subPagerState.targetPage == 0) installedListState.canScrollBackward
             else storeListState.canScrollBackward
         }
     }
@@ -235,8 +239,33 @@ fun PluginsLayout(
         }
     }
 
-    LaunchedEffect(subPagerState.currentPage) {
-        scrollBehavior.state.overscrollOffset = 0f
+    LaunchedEffect(subPagerState.targetPage) {
+        val state = scrollBehavior.state
+        state.overscrollOffset = 0f
+        val targetListState = if (subPagerState.targetPage == 0) installedListState else storeListState
+        val limit = state.heightOffsetLimit
+        if (limit < 0f && limit.isFinite()) {
+            val isScrolled = targetListState.canScrollBackward
+            val targetHeightOffset = if (isScrolled) limit else 0f
+            state.contentOffset = if (isScrolled) minOf(state.contentOffset, limit) else 0f
+            if (state.heightOffset != targetHeightOffset && !targetListState.isScrollInProgress) {
+                val animJob = launch {
+                    animate(
+                        initialValue = state.heightOffset,
+                        targetValue = targetHeightOffset,
+                        animationSpec = scrollBehavior.snapAnimationSpec ?: spring(),
+                    ) { value, _ ->
+                        state.heightOffset = value
+                    }
+                }
+                val cancelJob = launch {
+                    snapshotFlow { targetListState.isScrollInProgress }.first { it }
+                    animJob.cancel()
+                }
+                animJob.join()
+                cancelJob.cancel()
+            }
+        }
     }
 
     LaunchedEffect(mainPagerState.currentPage) {
@@ -364,6 +393,7 @@ fun PluginsLayout(
                         InstalledPluginsPage(
                             uiState = uiState,
                             listState = installedListState,
+                            isActivePage = subPagerState.targetPage == 0,
                             topPadding = listTopPadding,
                             bottomPadding = listBottomPadding,
                             scrollBehavior = scrollBehavior,
@@ -375,6 +405,7 @@ fun PluginsLayout(
                         StorePluginsPage(
                             uiState = uiState,
                             listState = storeListState,
+                            isActivePage = subPagerState.targetPage == 1,
                             topPadding = listTopPadding,
                             bottomPadding = listBottomPadding,
                             backdrop = pageBgBackdrop,
@@ -648,6 +679,7 @@ fun PluginsLayout(
 private fun InstalledPluginsPage(
     uiState: PluginUiState,
     listState: LazyListState,
+    isActivePage: Boolean,
     topPadding: androidx.compose.ui.unit.Dp,
     bottomPadding: androidx.compose.ui.unit.Dp,
     scrollBehavior: top.yukonga.miuix.kmp.basic.ScrollBehavior,
@@ -668,7 +700,11 @@ private fun InstalledPluginsPage(
             modifier = Modifier
                 .fillMaxSize()
                 .overScrollVertical(
-                    onOffsetChanged = { scrollBehavior.state.overscrollOffset = it },
+                    onOffsetChanged = {
+                        if (isActivePage) {
+                            scrollBehavior.state.overscrollOffset = it
+                        }
+                    },
                 )
                 .scrollEndHaptic()
                 .nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -708,6 +744,7 @@ private fun InstalledPluginsPage(
 private fun StorePluginsPage(
     uiState: PluginUiState,
     listState: LazyListState,
+    isActivePage: Boolean,
     topPadding: androidx.compose.ui.unit.Dp,
     bottomPadding: androidx.compose.ui.unit.Dp,
     backdrop: Backdrop?,
@@ -742,7 +779,11 @@ private fun StorePluginsPage(
             modifier = Modifier
                 .fillMaxSize()
                 .overScrollVertical(
-                    onOffsetChanged = { scrollBehavior.state.overscrollOffset = it },
+                    onOffsetChanged = {
+                        if (isActivePage) {
+                            scrollBehavior.state.overscrollOffset = it
+                        }
+                    },
                 )
                 .scrollEndHaptic()
                 .nestedScroll(scrollBehavior.nestedScrollConnection),
