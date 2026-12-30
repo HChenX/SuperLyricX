@@ -66,6 +66,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hchen.superlyricx.R
 import com.hchen.superlyricx.network.recognition.RecognitionEngineMode
+import com.hchen.superlyricx.service.config.EngineLyricSource
+import com.hchen.superlyricx.service.config.EngineResolutionState
 import com.hchen.superlyricx.service.config.EngineStatusSnapshot
 import com.hchen.superlyricx.service.config.OffsetCalibrationMethod
 import com.hchen.superlyricx.service.config.OffsetCalibrationState
@@ -122,6 +124,7 @@ fun HomeLayout(
 
     var launcherHidden by remember { mutableStateOf(LauncherIconController.isHidden(context)) }
     var showAuddKeyDialog by remember { mutableStateOf(false) }
+    var showClearCacheDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(pagerState.currentPage) {
         while (pagerState.currentPage == UIConstants.HOME_PAGE_INDEX) {
@@ -218,6 +221,7 @@ fun HomeLayout(
                             items = recognitionModeLabels,
                             selectedIndex = recognitionModes.indexOf(settings.recognitionMode).coerceAtLeast(0),
                             title = stringResource(R.string.setting_recognition_engine),
+                            summary = stringResource(R.string.setting_recognition_engine_summary),
                             backdrop = glassBackdrop,
                             onSelectedIndexChange = { index ->
                                 recognitionModes.getOrNull(index)?.let { viewModel.setRecognitionMode(it) }
@@ -272,6 +276,7 @@ fun HomeLayout(
                             items = logLevels,
                             selectedIndex = logLevel.coerceIn(0, logLevels.lastIndex),
                             title = stringResource(R.string.log_level),
+                            summary = stringResource(R.string.log_level_summary),
                             backdrop = glassBackdrop,
                             onSelectedIndexChange = { index ->
                                 viewModel.setLogLevel(index)
@@ -280,15 +285,7 @@ fun HomeLayout(
                         ArrowPreference(
                             title = stringResource(R.string.clear_cache),
                             summary = stringResource(R.string.clear_cache_summary),
-                            onClick = {
-                                viewModel.clearCaches { ok ->
-                                    Toast.makeText(
-                                        context,
-                                        if (ok) R.string.cleared else R.string.clear_failed,
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                                }
-                            },
+                            onClick = { showClearCacheDialog = true },
                         )
                         SwitchPreference(
                             checked = launcherHidden,
@@ -314,6 +311,88 @@ fun HomeLayout(
             onDismiss = { showAuddKeyDialog = false },
             onSave = { viewModel.setAuddApiKey(it) },
         )
+
+        ClearCacheConfirmDialog(
+            show = showClearCacheDialog,
+            backdrop = glassBackdrop,
+            onDismiss = { showClearCacheDialog = false },
+            onConfirm = {
+                showClearCacheDialog = false
+                viewModel.clearCaches { ok ->
+                    Toast.makeText(
+                        context,
+                        if (ok) R.string.cleared else R.string.clear_failed,
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ClearCacheConfirmDialog(
+    show: Boolean,
+    backdrop: Backdrop?,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    GlassDialog(
+        show = show,
+        backdrop = backdrop,
+        title = stringResource(R.string.clear_cache_confirm_title),
+        onDismissRequest = onDismiss,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.clear_cache_confirm_body),
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                color = colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                GlassDialogButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.Reject)
+                        onDismiss()
+                    },
+                    modifier = Modifier.weight(1f),
+                    role = GlassDialogButtonRole.Normal,
+                ) {
+                    Text(
+                        text = stringResource(android.R.string.cancel),
+                        style = MiuixTheme.textStyles.button,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                GlassDialogButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                        onConfirm()
+                    },
+                    modifier = Modifier.weight(1f),
+                    role = GlassDialogButtonRole.Primary,
+                ) {
+                    Text(
+                        text = stringResource(R.string.clear_cache_confirm_action),
+                        style = MiuixTheme.textStyles.button,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -410,6 +489,27 @@ private fun EngineStatusCard(
     status: EngineStatusSnapshot,
     onRefresh: () -> Unit,
 ) {
+    val hasSession = status.activePackage.isNotBlank() || status.title.isNotBlank()
+    val headline = when {
+        status.title.isNotBlank() -> status.title
+        status.activePackage.isNotBlank() -> status.activePackage
+        else -> stringResource(R.string.engine_idle_headline)
+    }
+    val subtitle = when {
+        status.title.isNotBlank() -> listOfNotNull(
+            status.artist.takeIf { it.isNotBlank() },
+            status.activePackage.takeIf { it.isNotBlank() },
+        ).joinToString(" · ")
+        status.activePackage.isNotBlank() -> stringResource(R.string.engine_active_package)
+        else -> stringResource(R.string.engine_idle_subtitle)
+    }
+    val headerTone = resolutionBadgeTone(status.resolutionState)
+    val (pillBg, pillFg) = when (headerTone) {
+        HeaderPillTone.ACTIVE -> colorScheme.primaryContainer to colorScheme.onPrimaryContainer
+        HeaderPillTone.WARN -> colorScheme.errorContainer to colorScheme.error
+        HeaderPillTone.NEUTRAL -> colorScheme.tertiaryContainer to colorScheme.onTertiaryContainer
+    }
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -424,57 +524,136 @@ private fun EngineStatusCard(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            StatusRow(
-                label = stringResource(R.string.engine_active_package),
-                value = status.activePackage.ifBlank { stringResource(R.string.engine_none_active) },
-            )
-            if (status.title.isNotBlank()) {
-                StatusRow(
-                    label = stringResource(R.string.engine_current_track),
-                    value = if (status.artist.isNotBlank()) "${status.title} - ${status.artist}" else status.title,
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = headline,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (subtitle.isNotBlank()) {
+                        Text(
+                            text = subtitle,
+                            fontSize = 12.sp,
+                            color = colorScheme.onSurfaceVariantSummary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(pillBg)
+                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = resolutionStateLabel(status.resolutionState),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = pillFg,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
             }
-            StatusRow(
-                label = stringResource(R.string.engine_resolution_state),
-                value = status.resolutionState.name,
-                highlight = true,
-            )
-            StatusRow(
-                label = stringResource(R.string.engine_pollution_status),
-                value = stringResource(
-                    if (status.pollutionDetected) R.string.engine_pollution_detected
-                    else R.string.engine_pollution_clean
-                ),
-                warn = status.pollutionDetected,
-            )
+
+            Spacer(Modifier.height(2.dp))
+
             StatusRow(
                 label = stringResource(R.string.engine_lyric_source),
-                value = if (status.pluginName.isNotBlank()) {
-                    "${status.lyricSource.name} (${status.pluginName})"
+                value = lyricSourceLabel(status),
+                valueColor = if (status.lyricSource == EngineLyricSource.NONE) {
+                    colorScheme.onSurfaceVariantSummary
                 } else {
-                    status.lyricSource.name
+                    colorScheme.onSurface
                 },
             )
             StatusRow(
                 label = stringResource(R.string.engine_offset_calibration),
                 value = offsetCalibrationLabel(status),
-                tone = offsetCalibrationTone(status.offsetCalibrationState),
+                valueColor = offsetCalibrationTextColor(status.offsetCalibrationState),
             )
             val offsetPrefix = if (status.offsetMs > 0L) "+" else ""
             StatusRow(
                 label = stringResource(R.string.engine_offset_ms),
                 value = "${offsetPrefix}${status.offsetMs} ms",
+                valueColor = if (status.offsetMs != 0L) colorScheme.primary else colorScheme.onSurface,
+                monospace = true,
             )
+            if (hasSession) {
+                StatusRow(
+                    label = stringResource(R.string.engine_pollution_status),
+                    value = stringResource(
+                        if (status.pollutionDetected) R.string.engine_pollution_detected
+                        else R.string.engine_pollution_clean
+                    ),
+                    valueColor = if (status.pollutionDetected) {
+                        colorScheme.error
+                    } else {
+                        colorScheme.onSurfaceVariantSummary
+                    },
+                )
+            }
         }
     }
 }
 
-private enum class StatusBadgeTone {
-    PLAIN,
-    PRIMARY,
-    SUCCESS,
-    AMBER,
+private enum class HeaderPillTone {
+    NEUTRAL,
+    ACTIVE,
     WARN,
+}
+
+private fun resolutionBadgeTone(state: EngineResolutionState): HeaderPillTone = when (state) {
+    EngineResolutionState.MATCHED,
+    EngineResolutionState.NATIVE_API,
+    EngineResolutionState.PLUGIN_HOLDING,
+    EngineResolutionState.PLUGIN_RESOLVING,
+    EngineResolutionState.RESOLVING_METADATA,
+    EngineResolutionState.AUDIO_CAPTURING -> HeaderPillTone.ACTIVE
+    EngineResolutionState.TRANSIENT_FAILURE -> HeaderPillTone.WARN
+    EngineResolutionState.IDLE,
+    EngineResolutionState.NO_LYRICS -> HeaderPillTone.NEUTRAL
+}
+
+@Composable
+private fun resolutionStateLabel(state: EngineResolutionState): String = when (state) {
+    EngineResolutionState.IDLE -> stringResource(R.string.engine_state_idle)
+    EngineResolutionState.NATIVE_API -> stringResource(R.string.engine_state_native_api)
+    EngineResolutionState.PLUGIN_HOLDING -> stringResource(R.string.engine_state_plugin_holding)
+    EngineResolutionState.PLUGIN_RESOLVING -> stringResource(R.string.engine_state_plugin_resolving)
+    EngineResolutionState.RESOLVING_METADATA -> stringResource(R.string.engine_state_resolving_metadata)
+    EngineResolutionState.AUDIO_CAPTURING -> stringResource(R.string.engine_state_audio_capturing)
+    EngineResolutionState.MATCHED -> stringResource(R.string.engine_state_matched)
+    EngineResolutionState.NO_LYRICS -> stringResource(R.string.engine_state_no_lyrics)
+    EngineResolutionState.TRANSIENT_FAILURE -> stringResource(R.string.engine_state_transient_failure)
+}
+
+@Composable
+private fun lyricSourceLabel(status: EngineStatusSnapshot): String = when (status.lyricSource) {
+    EngineLyricSource.NONE -> stringResource(R.string.engine_source_none)
+    EngineLyricSource.NATIVE_API -> stringResource(R.string.engine_source_native_api)
+    EngineLyricSource.PLUGIN -> if (status.pluginName.isNotBlank()) {
+        stringResource(R.string.engine_source_plugin_named, status.pluginName)
+    } else {
+        stringResource(R.string.engine_source_plugin)
+    }
+    EngineLyricSource.METADATA_ONLINE -> stringResource(R.string.engine_source_metadata_online)
+    EngineLyricSource.SHAZAM -> stringResource(R.string.engine_source_shazam)
+    EngineLyricSource.NETEASE_AFP -> stringResource(R.string.engine_source_netease_afp)
+    EngineLyricSource.AUDD -> stringResource(R.string.engine_source_audd)
 }
 
 @Composable
@@ -528,29 +707,26 @@ private fun offsetMethodLabel(method: OffsetCalibrationMethod): String = when (m
     OffsetCalibrationMethod.PLUGIN -> stringResource(R.string.engine_offset_method_plugin)
 }
 
-private fun offsetCalibrationTone(state: OffsetCalibrationState): StatusBadgeTone = when (state) {
+@Composable
+private fun offsetCalibrationTextColor(state: OffsetCalibrationState): Color = when (state) {
     OffsetCalibrationState.IDLE,
     OffsetCalibrationState.DISABLED,
-    OffsetCalibrationState.PAUSED -> StatusBadgeTone.PLAIN
-    OffsetCalibrationState.WAITING_CHECKPOINT, OffsetCalibrationState.CALIBRATING -> StatusBadgeTone.PRIMARY
-    OffsetCalibrationState.NEED_CONFIRMATION -> StatusBadgeTone.AMBER
-    OffsetCalibrationState.LOCKED, OffsetCalibrationState.KEEP_ZERO -> StatusBadgeTone.SUCCESS
-    OffsetCalibrationState.UNAVAILABLE -> StatusBadgeTone.WARN
+    OffsetCalibrationState.PAUSED -> colorScheme.onSurfaceVariantSummary
+    OffsetCalibrationState.WAITING_CHECKPOINT,
+    OffsetCalibrationState.CALIBRATING,
+    OffsetCalibrationState.NEED_CONFIRMATION -> colorScheme.primary
+    OffsetCalibrationState.LOCKED,
+    OffsetCalibrationState.KEEP_ZERO -> colorScheme.onSurface
+    OffsetCalibrationState.UNAVAILABLE -> colorScheme.error
 }
 
 @Composable
 private fun StatusRow(
     label: String,
     value: String,
-    highlight: Boolean = false,
-    warn: Boolean = false,
-    tone: StatusBadgeTone? = null,
+    valueColor: Color = colorScheme.onSurface,
+    monospace: Boolean = false,
 ) {
-    val resolvedTone = tone ?: when {
-        warn -> StatusBadgeTone.WARN
-        highlight -> StatusBadgeTone.PRIMARY
-        else -> StatusBadgeTone.PLAIN
-    }
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -562,38 +738,17 @@ private fun StatusRow(
             color = colorScheme.onSurfaceVariantSummary,
         )
         Spacer(Modifier.width(12.dp))
-        val badgeBg = when (resolvedTone) {
-            StatusBadgeTone.WARN -> colorScheme.errorContainer
-            StatusBadgeTone.AMBER -> colorScheme.secondaryVariant
-            StatusBadgeTone.SUCCESS -> colorScheme.primaryContainer
-            StatusBadgeTone.PRIMARY -> colorScheme.tertiaryContainer
-            StatusBadgeTone.PLAIN -> Color.Transparent
-        }
-        val textColor = when (resolvedTone) {
-            StatusBadgeTone.WARN -> colorScheme.error
-            StatusBadgeTone.AMBER -> colorScheme.onSecondaryVariant
-            StatusBadgeTone.SUCCESS -> colorScheme.onPrimaryContainer
-            StatusBadgeTone.PRIMARY -> colorScheme.onTertiaryContainer
-            StatusBadgeTone.PLAIN -> colorScheme.onSurface
-        }
-        Box(
-            modifier = Modifier
-                .weight(1f, fill = false)
-                .clip(RoundedCornerShape(6.dp))
-                .background(badgeBg)
-                .padding(horizontal = if (badgeBg != Color.Transparent) 7.dp else 0.dp, vertical = 2.dp)
-        ) {
-            Text(
-                text = value,
-                fontSize = 12.sp,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = if (resolvedTone != StatusBadgeTone.PLAIN) FontWeight.SemiBold else FontWeight.Medium,
-                color = textColor,
-                textAlign = TextAlign.End,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        Text(
+            text = value,
+            modifier = Modifier.weight(1f, fill = false),
+            fontSize = 13.sp,
+            fontFamily = if (monospace) FontFamily.Monospace else null,
+            fontWeight = FontWeight.Medium,
+            color = valueColor,
+            textAlign = TextAlign.End,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

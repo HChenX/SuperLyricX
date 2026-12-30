@@ -14,6 +14,7 @@
 
     <!-- Log Level -->
     <string name="log_level">Log Level</string>
+    <string name="log_level_summary">Control diagnostic log verbosity; switch to Debug when troubleshooting</string>
     <string name="log_I">Info</string>
     <string name="log_W">Warn</string>
     <string name="log_E">Error</string>
@@ -22,8 +23,25 @@
     <!-- Home Engine Status -->
     <string name="engine_status_section">Engine Status</string>
     <string name="engine_active_package">Active Session</string>
-    <string name="engine_none_active">Idle</string>
-    <string name="engine_resolution_state">State</string>
+    <string name="engine_idle_headline">Engine Idle</string>
+    <string name="engine_idle_subtitle">Play any music app to start lyric sync automatically</string>
+    <string name="engine_state_idle">Idle</string>
+    <string name="engine_state_native_api">Native API</string>
+    <string name="engine_state_plugin_holding">Plugin Hold</string>
+    <string name="engine_state_plugin_resolving">Plugin Resolving</string>
+    <string name="engine_state_resolving_metadata">Matching</string>
+    <string name="engine_state_audio_capturing">Recognizing</string>
+    <string name="engine_state_matched">Matched</string>
+    <string name="engine_state_no_lyrics">Instrumental</string>
+    <string name="engine_state_transient_failure">Unmatched</string>
+    <string name="engine_source_none">None</string>
+    <string name="engine_source_native_api">Native API</string>
+    <string name="engine_source_plugin">Plugin</string>
+    <string name="engine_source_plugin_named">Plugin · %1$s</string>
+    <string name="engine_source_metadata_online">Online Catalog</string>
+    <string name="engine_source_shazam">Shazam</string>
+    <string name="engine_source_netease_afp">NetEase AFP</string>
+    <string name="engine_source_audd">AudD</string>
     <string name="engine_pollution_status">Lyric Pollution</string>
     <string name="engine_pollution_detected">Detected</string>
     <string name="engine_pollution_clean">Clean</string>
@@ -48,29 +66,29 @@
     <string name="engine_offset_method_fingerprint">Fingerprint</string>
     <string name="engine_offset_method_envelope">Envelope</string>
     <string name="engine_offset_method_plugin">Plugin</string>
-    <string name="engine_current_track">Track</string>
 
     <!-- Engine Settings -->
     <string name="settings_capture_section">Audio &amp; Recognition</string>
     <string name="setting_privileged_capture">Privileged Capture</string>
-    <string name="setting_privileged_capture_summary">On-demand short-window memory capture when metadata fails or needs alignment</string>
-    <string name="setting_hook_capture_bypass">Capture Policy Hook</string>
-    <string name="setting_hook_capture_bypass_summary">Override audio capture restrictions inside system_server with zero music-app scoping</string>
+    <string name="setting_privileged_capture_summary">Capture playback audio on demand for audio recognition and timeline calibration</string>
+    <string name="setting_hook_capture_bypass">Bypass Capture Restriction</string>
+    <string name="setting_hook_capture_bypass_summary">Lift global audio capture restrictions so protected music apps still support recognition and calibration</string>
     <string name="setting_recognition_engine">Audio Recognition</string>
+    <string name="setting_recognition_engine_summary">Identify tracks from playback audio when metadata is missing or overwritten by Bluetooth lyrics</string>
     <string name="recognition_mode_dual">Dual (AFP + Shazam)</string>
     <string name="recognition_mode_shazam">Shazam</string>
     <string name="recognition_mode_afp">NetEase AFP</string>
     <string name="recognition_mode_off">Off</string>
     <string name="setting_audd_key">AudD API Key</string>
-    <string name="setting_audd_key_set">Configured</string>
-    <string name="setting_audd_key_unset">Optional fallback</string>
-    <string name="setting_audd_key_hint">Enter your AudD REST API token</string>
+    <string name="setting_audd_key_set">Configured · Active fallback recognition engine</string>
+    <string name="setting_audd_key_unset">Not set · Optional third-tier recognition fallback</string>
+    <string name="setting_audd_key_hint">Enter an AudD API token as an optional fallback when built-in dual recognition misses</string>
     <string name="setting_offset_calibration">Offset Calibration</string>
-    <string name="setting_offset_calibration_summary">Automatically align lyric timing with playback audio</string>
+    <string name="setting_offset_calibration_summary">Automatically align lyric timing to compensate for lead or lag across audio versions</string>
     <string name="nav_back">Back</string>
     <string name="blacklist_title">App Blacklist</string>
-    <string name="blacklist_entry_summary_empty">No apps excluded · Prevent video apps from triggering recognition</string>
-    <string name="blacklist_entry_summary_count">Excluded: %1$d · Bypass lyric resolution and audio recognition</string>
+    <string name="blacklist_entry_summary_empty">No apps excluded · Exclude video or non-music apps to avoid unintended recognition</string>
+    <string name="blacklist_entry_summary_count">Excluded: %1$d · Bypass lyric lookup and audio recognition</string>
     <string name="blacklist_search">Search apps</string>
     <string name="blacklist_search_hint">Search app name or package…</string>
     <string name="blacklist_search_empty">No matching apps</string>
@@ -90,7 +108,10 @@
     <!-- General Settings -->
     <string name="settings_general_section">General</string>
     <string name="clear_cache">Clear Cache</string>
-    <string name="clear_cache_summary">Remove cached lyrics and audio recognition results</string>
+    <string name="clear_cache_summary">Remove cached lyrics, track index, calibrated offsets, and plugin caches</string>
+    <string name="clear_cache_confirm_title">Clear Cache</string>
+    <string name="clear_cache_confirm_body">Clear all cached lyrics, calibrated offsets, and plugin caches? Tracks will be fetched and calibrated again on next playback.</string>
+    <string name="clear_cache_confirm_action">Clear</string>
     <string name="cleared">Cleared</string>
     <string name="clear_failed">Clear failed</string>
     <string name="hide_icon">Hide Launcher Icon</string>
@@ -157,7 +178,7 @@
 
     <!-- About -->
     <string name="about_intro">Overview</string>
-    <string name="about_intro_summary">A universal system-level lyrics engine that works across music players without per-app adaptation, with full SuperLyric API compatibility.</string>
+    <string name="about_intro_summary">A universal system-level lyrics engine delivering real-time word-by-word lyrics across music players via multi-source matching, audio recognition, and automatic timeline calibration, with full SuperLyric API compatibility. Extensible via an independent plugin ecosystem for custom sources and local cache hooks.</string>
     <string name="developer">Developer</string>
     <string name="discussion">Discussion</string>
     <string name="telegram_group">Telegram Group</string>
