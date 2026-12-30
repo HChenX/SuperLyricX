@@ -34,6 +34,7 @@
     <string name="engine_offset_cal_disabled">Disabled</string>
     <string name="engine_offset_cal_waiting">Waiting</string>
     <string name="engine_offset_cal_waiting_cp">Waiting (%1$d/%2$d)</string>
+    <string name="engine_offset_cal_paused">Paused</string>
     <string name="engine_offset_cal_calibrating">Sampling (%1$d/%2$d)</string>
     <string name="engine_offset_cal_confirming">Confirming (%1$s)</string>
     <string name="engine_offset_cal_locked">Locked</string>

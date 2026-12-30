@@ -796,6 +796,7 @@ public final class LyricRuntime {
         Lyric lyricToNotify = null;
         boolean stopPrevious = false;
         String previousPublisher = null;
+        boolean notifyResumed = false;
 
         synchronized (mLock) {
             Session session = getOrCreateSessionLocked(packageName);
@@ -804,6 +805,7 @@ public final class LyricRuntime {
 
             switch (state.getState()) {
                 case PlaybackState.STATE_PLAYING -> {
+                    notifyResumed = true;
                     if (!TextUtils.equals(mActivePublisher, packageName)) {
                         String prev = mActivePublisher;
                         mActivePublisher = packageName;
@@ -849,6 +851,9 @@ public final class LyricRuntime {
         }
         if (notifyLyric && lyricToNotify != null) {
             notifyFullActiveSnapshot(packageName, lyricToNotify);
+        }
+        if (notifyResumed) {
+            mUniversalEngine.onPlaybackResumed(packageName);
         }
         broadcastStateFrame(packageName);
     }

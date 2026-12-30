@@ -492,6 +492,7 @@ private fun offsetCalibrationLabel(status: EngineStatusSnapshot): String {
         } else {
             stringResource(R.string.engine_offset_cal_waiting)
         }
+        OffsetCalibrationState.PAUSED -> stringResource(R.string.engine_offset_cal_paused)
         OffsetCalibrationState.CALIBRATING -> stringResource(
             R.string.engine_offset_cal_calibrating,
             status.offsetCheckpointIndex.coerceAtLeast(1),
@@ -528,7 +529,9 @@ private fun offsetMethodLabel(method: OffsetCalibrationMethod): String = when (m
 }
 
 private fun offsetCalibrationTone(state: OffsetCalibrationState): StatusBadgeTone = when (state) {
-    OffsetCalibrationState.IDLE, OffsetCalibrationState.DISABLED -> StatusBadgeTone.PLAIN
+    OffsetCalibrationState.IDLE,
+    OffsetCalibrationState.DISABLED,
+    OffsetCalibrationState.PAUSED -> StatusBadgeTone.PLAIN
     OffsetCalibrationState.WAITING_CHECKPOINT, OffsetCalibrationState.CALIBRATING -> StatusBadgeTone.PRIMARY
     OffsetCalibrationState.NEED_CONFIRMATION -> StatusBadgeTone.AMBER
     OffsetCalibrationState.LOCKED, OffsetCalibrationState.KEEP_ZERO -> StatusBadgeTone.SUCCESS

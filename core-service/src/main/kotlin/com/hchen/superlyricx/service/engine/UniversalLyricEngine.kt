@@ -120,11 +120,15 @@ class UniversalLyricEngine @JvmOverloads constructor(
     private val bluetoothAligner = BluetoothLyricOffsetAligner()
     private val offsetConsensus = OffsetConsensusTracker()
     private val pluginArbitrationLock = Any()
+    private val calibrationLock = Any()
     // trackEpoch advances only on track switch / session clear / native publisher takeover;
     // captureEpoch also advances on pause/stop so AudioRecord releases immediately without
     // discarding an in-flight online metadata lyric fetch during transient track-switch pauses.
     private val trackEpochSeq = AtomicLong(0L)
     private val captureEpochSeq = AtomicLong(0L)
+
+    @Volatile
+    private var pendingPausedCalibration: PendingCalibration? = null
 
     @Volatile
     private var activePluginOwnerId: String? = null
@@ -176,6 +180,12 @@ class UniversalLyricEngine @JvmOverloads constructor(
         activeCalibrationController?.cancel(nextCaptureEpoch)
         activeCalibrationController = null
         return nextCaptureEpoch
+    }
+
+    private fun clearPendingCalibration() {
+        synchronized(calibrationLock) {
+            pendingPausedCalibration = null
+        }
     }
 
     private fun resetPluginTrackState() {
@@ -267,6 +277,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
         }
 
         cancelAllCaptures()
+        clearPendingCalibration()
         lastMatchedDoc = kernelDoc
         bluetoothOffsetLocked = false
         bluetoothAligner.reset(kernelDoc)
@@ -530,6 +541,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
     fun onNativePublisherActive(packageName: String, title: String, artist: String) {
         trackEpochSeq.incrementAndGet()
         cancelAllCaptures()
+        clearPendingCalibration()
         resetPluginTrackState()
         activePackage = packageName
         lastMatchedIdentity = null
@@ -559,6 +571,41 @@ class UniversalLyricEngine @JvmOverloads constructor(
             // so in-flight metadata lyric fetches (often interleaved with transient PAUSED
             // frames on track transitions) still complete and publish.
             cancelAllCaptures()
+            val cur = currentStatus
+            if (cur.activePackage == packageName &&
+                cur.offsetCalibrationState in ACTIVE_CALIBRATION_STATES
+            ) {
+                publishStatus(
+                    cur.copy(
+                        offsetCalibrationState = OffsetCalibrationState.PAUSED,
+                        updatedAtMs = wallClockMs(),
+                    )
+                )
+            }
+        }
+    }
+
+    fun onPlaybackResumed(packageName: String) {
+        if (activePackage != packageName || callback.isNativePublisher(packageName) || bluetoothOffsetLocked) return
+        val pending = synchronized(calibrationLock) {
+            val candidate = pendingPausedCalibration
+            if (candidate != null &&
+                candidate.pkg == packageName &&
+                candidate.trackEpoch == trackEpochSeq.get()
+            ) {
+                pendingPausedCalibration = null
+                candidate
+            } else {
+                null
+            }
+        } ?: return
+
+        SlxLog.d(
+            SlxLog.DIAG_TAG,
+            "Resuming paused offset calibration: pkg=$packageName cp=${pending.nextCheckpointIndex + 1}",
+        )
+        audioExecutor.execute {
+            runCalibrationLoop(pending)
         }
     }
 
@@ -567,6 +614,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
         if (activePackage == packageName) {
             trackEpochSeq.incrementAndGet()
             cancelAllCaptures()
+            clearPendingCalibration()
             resetPluginTrackState()
             activePackage = ""
             lastMatchedIdentity = null
@@ -596,6 +644,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
         if (switchedPackage || cleaned.trackChanged) {
             val trackEpoch = trackEpochSeq.incrementAndGet()
             cancelAllCaptures()
+            clearPendingCalibration()
             resetPluginTrackState()
             activePackage = pkg
             lastMatchedIdentity = null
@@ -628,6 +677,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
                     if (smoothed != null) {
                         bluetoothOffsetLocked = true
                         cancelAllCaptures()
+                        clearPendingCalibration()
                         SlxLog.i(
                             SlxLog.DIAG_TAG,
                             "Bluetooth lyric timeline aligned: pkg=$pkg offsetMs=$smoothed (raw=${alignedOffset}ms)",
@@ -1262,6 +1312,64 @@ class UniversalLyricEngine @JvmOverloads constructor(
         }
     }
 
+    private data class PendingCalibration(
+        val trackEpoch: Long,
+        val pkg: String,
+        val cleaned: CleanedMetadata,
+        val doc: LyricDoc,
+        val nextCheckpointIndex: Int,
+        val plannedCheckpoints: List<PlannedCheckpoint>,
+        val minNextAllowedStartMs: Long,
+        val offsetCacheKey: String?,
+    )
+
+    private enum class WaitOutcome {
+        READY,
+        PAUSED,
+        ABORTED,
+    }
+
+    private fun parkCalibrationForPause(pending: PendingCalibration): Boolean {
+        synchronized(calibrationLock) {
+            if (trackEpochSeq.get() != pending.trackEpoch ||
+                callback.isNativePublisher(pending.pkg) ||
+                bluetoothOffsetLocked
+            ) {
+                return true
+            }
+            if (callback.isPlaying(pending.pkg)) {
+                return false
+            }
+            pendingPausedCalibration = pending
+        }
+        val cur = currentStatus
+        if (cur.activePackage == pending.pkg &&
+            cur.offsetCalibrationState !in TERMINAL_CALIBRATION_STATES
+        ) {
+            publishStatus(
+                cur.copy(
+                    offsetCalibrationState = OffsetCalibrationState.PAUSED,
+                    offsetCheckpointIndex = if (pending.plannedCheckpoints.isNotEmpty()) {
+                        (pending.nextCheckpointIndex + 1).coerceAtMost(pending.plannedCheckpoints.size)
+                    } else {
+                        cur.offsetCheckpointIndex
+                    },
+                    offsetCheckpointTotal = if (pending.plannedCheckpoints.isNotEmpty()) {
+                        pending.plannedCheckpoints.size
+                    } else {
+                        cur.offsetCheckpointTotal
+                    },
+                    updatedAtMs = wallClockMs(),
+                )
+            )
+        }
+        SlxLog.d(
+            SlxLog.DIAG_TAG,
+            "Paused offset calibration until playback resumes: pkg=${pending.pkg} nextCp=${pending.nextCheckpointIndex + 1}",
+        )
+        return true
+    }
+
     private fun scheduleOffsetCalibration(
         trackEpoch: Long,
         pkg: String,
@@ -1270,22 +1378,9 @@ class UniversalLyricEngine @JvmOverloads constructor(
     ) {
         audioExecutor.execute {
             if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg) || bluetoothOffsetLocked) return@execute
-            // Wait briefly if playback is still buffering right after a track switch.
-            var waited = 0
-            while (!callback.isPlaying(pkg) && waited < 2_500) {
-                if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg) || bluetoothOffsetLocked) return@execute
-                try {
-                    Thread.sleep(250L)
-                } catch (_: InterruptedException) {
-                    return@execute
-                }
-                waited += 250
-            }
-            if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg) || !callback.isPlaying(pkg) || bluetoothOffsetLocked) {
-                return@execute
-            }
 
-            // Fast-path: reuse previously verified consensus offset for this exact track & lyric doc.
+            // Fast-path: reuse previously verified consensus offset for this exact track & lyric doc
+            // immediately without waiting for playback startup or audio capture.
             val offsetCacheKey = buildVerifiedOffsetCacheKey(pkg, cleaned, doc)
             val cachedOffset = offsetCacheKey?.let { key -> verifiedOffsetReader?.invoke(key) }
             if (cachedOffset != null) {
@@ -1317,8 +1412,57 @@ class UniversalLyricEngine @JvmOverloads constructor(
                 return@execute
             }
 
-            val currentPos = callback.currentPlaybackPositionMs(pkg).coerceAtLeast(0L)
-            val useRecognition = settingsProvider().recognitionMode != RecognitionEngineMode.OFF
+            // Wait briefly if playback is still buffering right after a track switch.
+            var waited = 0
+            while (!callback.isPlaying(pkg) && waited < 2_500) {
+                if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg) || bluetoothOffsetLocked) return@execute
+                try {
+                    Thread.sleep(250L)
+                } catch (_: InterruptedException) {
+                    return@execute
+                }
+                waited += 250
+            }
+            if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg) || bluetoothOffsetLocked) {
+                return@execute
+            }
+
+            val initialPending = PendingCalibration(
+                trackEpoch = trackEpoch,
+                pkg = pkg,
+                cleaned = cleaned,
+                doc = doc,
+                nextCheckpointIndex = 0,
+                plannedCheckpoints = emptyList(),
+                minNextAllowedStartMs = 0L,
+                offsetCacheKey = offsetCacheKey,
+            )
+            if (!callback.isPlaying(pkg) && parkCalibrationForPause(initialPending)) {
+                return@execute
+            }
+
+            runCalibrationLoop(initialPending)
+        }
+    }
+
+    private fun runCalibrationLoop(start: PendingCalibration) {
+        val trackEpoch = start.trackEpoch
+        val pkg = start.pkg
+        val cleaned = start.cleaned
+        val doc = start.doc
+        val offsetCacheKey = start.offsetCacheKey
+
+        if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg) || bluetoothOffsetLocked) {
+            return
+        }
+
+        val currentPos = callback.currentPlaybackPositionMs(pkg).coerceAtLeast(0L)
+        val useRecognition = settingsProvider().recognitionMode != RecognitionEngineMode.OFF
+        val plannedCheckpoints: List<PlannedCheckpoint>
+        var cpIdx = start.nextCheckpointIndex
+        var minNextAllowedStartMs = start.minNextAllowedStartMs
+
+        if (start.plannedCheckpoints.isEmpty()) {
             val vocalCheckpoints = EnvelopeOffsetEstimator.findBestCalibrationWindows(
                 doc = doc,
                 fromPosMs = currentPos,
@@ -1327,186 +1471,266 @@ class UniversalLyricEngine @JvmOverloads constructor(
                 minGapMs = MIN_CHECKPOINT_GAP_MS,
                 headGuardMs = EnvelopeOffsetEstimator.DEFAULT_HEAD_GUARD_MS,
             )
-            // Fingerprint recognition (Shazam / NetEase AFP) works cleanly on instrumental intros,
-            // so don't stall 30-50s waiting for vocals on long-intro tracks when recognition is enabled.
-            val plannedCheckpoints = buildCalibrationSchedule(
+            plannedCheckpoints = buildCalibrationSchedule(
                 currentPosMs = currentPos,
                 trackDurationMs = cleaned.durationMs,
                 useRecognition = useRecognition,
                 vocalCheckpoints = vocalCheckpoints,
             )
-            val totalCheckpoints = plannedCheckpoints.size
+            cpIdx = 0
+            minNextAllowedStartMs = 0L
+        } else {
+            val nextTarget = start.plannedCheckpoints.getOrNull(cpIdx)?.targetStartMs ?: currentPos
+            if (currentPos + 15_000L < nextTarget || currentPos + 2_000L < minNextAllowedStartMs) {
+                // Playback was seeked backward while paused; re-anchor remaining checkpoints to live position.
+                val remainingSlots = (MAX_CALIBRATION_CHECKPOINTS - cpIdx).coerceAtLeast(1)
+                val vocalCheckpoints = EnvelopeOffsetEstimator.findBestCalibrationWindows(
+                    doc = doc,
+                    fromPosMs = currentPos,
+                    windowMs = ENVELOPE_CALIBRATION_WINDOW_MS,
+                    maxCount = remainingSlots,
+                    minGapMs = MIN_CHECKPOINT_GAP_MS,
+                    headGuardMs = 0L,
+                )
+                val rebuiltTail = buildCalibrationSchedule(
+                    currentPosMs = currentPos,
+                    trackDurationMs = cleaned.durationMs,
+                    useRecognition = useRecognition,
+                    vocalCheckpoints = vocalCheckpoints,
+                ).take(remainingSlots)
+                plannedCheckpoints = start.plannedCheckpoints.take(cpIdx) + rebuiltTail
+                minNextAllowedStartMs = currentPos
+            } else {
+                plannedCheckpoints = start.plannedCheckpoints
+            }
+        }
 
-            var minNextAllowedStartMs = 0L
-            var captureUnavailable = false
-            for ((cpIdx, plan) in plannedCheckpoints.withIndex()) {
-                if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg) || bluetoothOffsetLocked) {
-                    return@execute
-                }
-                val desiredStart = maxOf(plan.targetStartMs, minNextAllowedStartMs)
-                if (currentStatus.offsetCalibrationState != OffsetCalibrationState.NEED_CONFIRMATION) {
-                    publishStatus(
-                        currentStatus.copy(
-                            offsetCalibrationState = OffsetCalibrationState.WAITING_CHECKPOINT,
-                            offsetCheckpointIndex = cpIdx + 1,
-                            offsetCheckpointTotal = totalCheckpoints,
-                            updatedAtMs = wallClockMs(),
-                        )
+        val totalCheckpoints = plannedCheckpoints.size
+        var captureUnavailable = false
+
+        while (cpIdx < totalCheckpoints) {
+            if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg) || bluetoothOffsetLocked) {
+                return
+            }
+            val plan = plannedCheckpoints[cpIdx]
+            val desiredStart = maxOf(plan.targetStartMs, minNextAllowedStartMs)
+            val hasProvisional = currentStatus.offsetProvisionalMs != null
+            publishStatus(
+                currentStatus.copy(
+                    offsetCalibrationState = if (hasProvisional) {
+                        OffsetCalibrationState.NEED_CONFIRMATION
+                    } else {
+                        OffsetCalibrationState.WAITING_CHECKPOINT
+                    },
+                    offsetCheckpointIndex = cpIdx + 1,
+                    offsetCheckpointTotal = totalCheckpoints,
+                    updatedAtMs = wallClockMs(),
+                )
+            )
+
+            when (waitUntilPosition(trackEpoch, pkg, desiredStart)) {
+                WaitOutcome.ABORTED -> return
+                WaitOutcome.PAUSED -> {
+                    val pausedState = PendingCalibration(
+                        trackEpoch = trackEpoch,
+                        pkg = pkg,
+                        cleaned = cleaned,
+                        doc = doc,
+                        nextCheckpointIndex = cpIdx,
+                        plannedCheckpoints = plannedCheckpoints,
+                        minNextAllowedStartMs = minNextAllowedStartMs,
+                        offsetCacheKey = offsetCacheKey,
                     )
+                    if (parkCalibrationForPause(pausedState)) return
+                    continue
                 }
-                if (!waitUntilPosition(trackEpoch, pkg, desiredStart)) {
-                    return@execute
-                }
-                if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg) || !callback.isPlaying(pkg) || bluetoothOffsetLocked) {
-                    return@execute
-                }
+                WaitOutcome.READY -> Unit
+            }
 
-                val outcome = runSingleCalibrationCheckpoint(
+            if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg) || bluetoothOffsetLocked) {
+                return
+            }
+            if (!callback.isPlaying(pkg)) {
+                val pausedState = PendingCalibration(
                     trackEpoch = trackEpoch,
                     pkg = pkg,
                     cleaned = cleaned,
                     doc = doc,
-                    checkpointIndex = cpIdx,
-                    totalCheckpoints = totalCheckpoints,
-                    allowEnvelopeFallback = plan.allowEnvelopeFallback,
+                    nextCheckpointIndex = cpIdx,
+                    plannedCheckpoints = plannedCheckpoints,
+                    minNextAllowedStartMs = minNextAllowedStartMs,
+                    offsetCacheKey = offsetCacheKey,
                 )
-                if (outcome.sourceUnavailable) {
-                    captureUnavailable = true
-                    break
-                }
+                if (parkCalibrationForPause(pausedState)) return
+                continue
+            }
 
-                when (val decision = outcome.decision) {
-                    is ConsensusDecision.Locked -> {
-                        val finalOffset = decision.offsetMs
-                        SlxLog.i(
-                            SlxLog.DIAG_TAG,
-                            "Smart offset calibration locked: pkg=$pkg offsetMs=$finalOffset (${decision.reason})",
-                        )
-                        if (offsetCacheKey != null) {
-                            verifiedOffsetWriter?.invoke(offsetCacheKey, finalOffset)
-                        }
-                        if (trackEpochSeq.get() == trackEpoch && !callback.isNativePublisher(pkg)) {
-                            val applied = if (finalOffset != 0L) {
-                                (offsetSmoother.update(finalOffset, highConfidence = true) ?: finalOffset).also {
-                                    callback.onEngineOffsetCalibrated(pkg, it)
-                                }
-                            } else {
-                                0L
-                            }
-                            publishStatus(
-                                currentStatus.copy(
-                                    offsetMs = applied,
-                                    offsetCalibrationState = if (applied == 0L) {
-                                        OffsetCalibrationState.KEEP_ZERO
-                                    } else {
-                                        OffsetCalibrationState.LOCKED
-                                    },
-                                    offsetCalibrationMethod = outcome.method,
-                                    offsetCheckpointIndex = 0,
-                                    offsetCheckpointTotal = 0,
-                                    offsetProvisionalMs = null,
-                                    updatedAtMs = wallClockMs(),
-                                )
-                            )
-                        }
-                        return@execute
+            val outcome = runSingleCalibrationCheckpoint(
+                trackEpoch = trackEpoch,
+                pkg = pkg,
+                cleaned = cleaned,
+                doc = doc,
+                checkpointIndex = cpIdx,
+                totalCheckpoints = totalCheckpoints,
+                allowEnvelopeFallback = plan.allowEnvelopeFallback,
+            )
+            if (outcome.interruptedByPause) {
+                val pausedState = PendingCalibration(
+                    trackEpoch = trackEpoch,
+                    pkg = pkg,
+                    cleaned = cleaned,
+                    doc = doc,
+                    nextCheckpointIndex = cpIdx,
+                    plannedCheckpoints = plannedCheckpoints,
+                    minNextAllowedStartMs = minNextAllowedStartMs,
+                    offsetCacheKey = offsetCacheKey,
+                )
+                if (parkCalibrationForPause(pausedState)) return
+                continue
+            }
+            if (outcome.sourceUnavailable) {
+                captureUnavailable = true
+                break
+            }
+
+            when (val decision = outcome.decision) {
+                is ConsensusDecision.Locked -> {
+                    val finalOffset = decision.offsetMs
+                    SlxLog.i(
+                        SlxLog.DIAG_TAG,
+                        "Smart offset calibration locked: pkg=$pkg offsetMs=$finalOffset (${decision.reason})",
+                    )
+                    if (offsetCacheKey != null) {
+                        verifiedOffsetWriter?.invoke(offsetCacheKey, finalOffset)
                     }
-
-                    is ConsensusDecision.NeedConfirmation -> {
-                        SlxLog.d(
-                            SlxLog.DIAG_TAG,
-                            "Provisional offset=${decision.provisionalOffsetMs}ms at cp=$cpIdx; awaiting confirmation >= ${decision.minNextWindowStartMs}ms",
-                        )
+                    if (trackEpochSeq.get() == trackEpoch && !callback.isNativePublisher(pkg)) {
+                        val applied = if (finalOffset != 0L) {
+                            (offsetSmoother.update(finalOffset, highConfidence = true) ?: finalOffset).also {
+                                callback.onEngineOffsetCalibrated(pkg, it)
+                            }
+                        } else {
+                            0L
+                        }
                         publishStatus(
                             currentStatus.copy(
-                                offsetCalibrationState = OffsetCalibrationState.NEED_CONFIRMATION,
+                                offsetMs = applied,
+                                offsetCalibrationState = if (applied == 0L) {
+                                    OffsetCalibrationState.KEEP_ZERO
+                                } else {
+                                    OffsetCalibrationState.LOCKED
+                                },
                                 offsetCalibrationMethod = outcome.method,
-                                offsetCheckpointIndex = cpIdx + 1,
-                                offsetCheckpointTotal = totalCheckpoints,
-                                offsetProvisionalMs = decision.provisionalOffsetMs,
+                                offsetCheckpointIndex = 0,
+                                offsetCheckpointTotal = 0,
+                                offsetProvisionalMs = null,
                                 updatedAtMs = wallClockMs(),
                             )
                         )
-                        minNextAllowedStartMs = decision.minNextWindowStartMs
                     }
+                    return
+                }
 
-                    is ConsensusDecision.RejectedOutlier -> {
-                        SlxLog.d(SlxLog.DIAG_TAG, "Rejected calibration outlier at cp=$cpIdx: ${decision.reason}")
-                        minNextAllowedStartMs = callback.currentPlaybackPositionMs(pkg) + MIN_CHECKPOINT_GAP_MS
-                    }
+                is ConsensusDecision.NeedConfirmation -> {
+                    SlxLog.d(
+                        SlxLog.DIAG_TAG,
+                        "Provisional offset=${decision.provisionalOffsetMs}ms at cp=$cpIdx; awaiting confirmation >= ${decision.minNextWindowStartMs}ms",
+                    )
+                    publishStatus(
+                        currentStatus.copy(
+                            offsetCalibrationState = OffsetCalibrationState.NEED_CONFIRMATION,
+                            offsetCalibrationMethod = outcome.method,
+                            offsetCheckpointIndex = cpIdx + 1,
+                            offsetCheckpointTotal = totalCheckpoints,
+                            offsetProvisionalMs = decision.provisionalOffsetMs,
+                            updatedAtMs = wallClockMs(),
+                        )
+                    )
+                    minNextAllowedStartMs = decision.minNextWindowStartMs
+                }
 
-                    null -> {
-                        // Inconclusive or dirty capture window; advance cleanly to next checkpoint.
-                        minNextAllowedStartMs = callback.currentPlaybackPositionMs(pkg) + 4_000L
-                    }
+                is ConsensusDecision.RejectedOutlier -> {
+                    SlxLog.d(SlxLog.DIAG_TAG, "Rejected calibration outlier at cp=$cpIdx: ${decision.reason}")
+                    minNextAllowedStartMs = callback.currentPlaybackPositionMs(pkg) + MIN_CHECKPOINT_GAP_MS
+                }
+
+                null -> {
+                    // Inconclusive or dirty capture window; advance cleanly to next checkpoint.
+                    minNextAllowedStartMs = callback.currentPlaybackPositionMs(pkg) + 3_000L
                 }
             }
+            cpIdx++
+        }
 
-            if (trackEpochSeq.get() == trackEpoch && !callback.isNativePublisher(pkg) && !bluetoothOffsetLocked) {
-                if (captureUnavailable) {
-                    publishStatus(
-                        currentStatus.copy(
-                            offsetCalibrationState = OffsetCalibrationState.UNAVAILABLE,
-                            offsetCheckpointIndex = 0,
-                            offsetCheckpointTotal = 0,
-                            offsetProvisionalMs = null,
-                            updatedAtMs = wallClockMs(),
-                        )
+        if (trackEpochSeq.get() == trackEpoch && !callback.isNativePublisher(pkg) && !bluetoothOffsetLocked) {
+            if (captureUnavailable) {
+                publishStatus(
+                    currentStatus.copy(
+                        offsetCalibrationState = OffsetCalibrationState.UNAVAILABLE,
+                        offsetCheckpointIndex = 0,
+                        offsetCheckpointTotal = 0,
+                        offsetProvisionalMs = null,
+                        updatedAtMs = wallClockMs(),
                     )
-                } else {
-                    SlxLog.d(SlxLog.DIAG_TAG, "Smart offset calibration finished without non-zero consensus; keeping 0ms for pkg=$pkg")
-                    publishStatus(
-                        currentStatus.copy(
-                            offsetCalibrationState = OffsetCalibrationState.KEEP_ZERO,
-                            offsetCheckpointIndex = 0,
-                            offsetCheckpointTotal = 0,
-                            offsetProvisionalMs = null,
-                            updatedAtMs = wallClockMs(),
-                        )
+                )
+            } else {
+                SlxLog.d(SlxLog.DIAG_TAG, "Smart offset calibration finished without non-zero consensus; keeping 0ms for pkg=$pkg")
+                publishStatus(
+                    currentStatus.copy(
+                        offsetCalibrationState = OffsetCalibrationState.KEEP_ZERO,
+                        offsetCheckpointIndex = 0,
+                        offsetCheckpointTotal = 0,
+                        offsetProvisionalMs = null,
+                        updatedAtMs = wallClockMs(),
                     )
-                }
+                )
             }
         }
     }
 
-    private fun waitUntilPosition(trackEpoch: Long, pkg: String, targetPosMs: Long): Boolean {
+    private fun waitUntilPosition(trackEpoch: Long, pkg: String, targetPosMs: Long): WaitOutcome {
+        if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg) || bluetoothOffsetLocked) {
+            return WaitOutcome.ABORTED
+        }
+        if (!callback.isPlaying(pkg)) return WaitOutcome.PAUSED
         val current = callback.currentPlaybackPositionMs(pkg).coerceAtLeast(0L)
-        if (targetPosMs <= current + 1_200L) return true
+        if (targetPosMs <= current + 1_200L) return WaitOutcome.READY
         val maxWaitMs = (targetPosMs - current).coerceAtMost(MAX_INTRO_WAIT_MS)
         SlxLog.d(
             SlxLog.DIAG_TAG,
-            "Deferring calibration capture until vocal checkpoint: pkg=$pkg pos=${current}ms target=${targetPosMs}ms",
+            "Deferring calibration capture until checkpoint: pkg=$pkg pos=${current}ms target=${targetPosMs}ms",
         )
         var waited = 0L
         while (waited < maxWaitMs) {
             if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg) || bluetoothOffsetLocked) {
-                return false
+                return WaitOutcome.ABORTED
             }
+            if (!callback.isPlaying(pkg)) return WaitOutcome.PAUSED
             val livePos = callback.currentPlaybackPositionMs(pkg)
-            if (livePos >= targetPosMs - 500L) return true
+            if (livePos >= targetPosMs - 500L) return WaitOutcome.READY
             try {
-                Thread.sleep(500L)
+                Thread.sleep(250L)
             } catch (_: InterruptedException) {
-                return false
+                return WaitOutcome.ABORTED
             }
-            waited += 500L
+            waited += 250L
         }
-        return trackEpochSeq.get() == trackEpoch && !callback.isNativePublisher(pkg) && !bluetoothOffsetLocked
+        if (trackEpochSeq.get() != trackEpoch || callback.isNativePublisher(pkg) || bluetoothOffsetLocked) {
+            return WaitOutcome.ABORTED
+        }
+        return if (callback.isPlaying(pkg)) WaitOutcome.READY else WaitOutcome.PAUSED
     }
 
-    private data class PlannedCheckpoint(
+    internal data class PlannedCheckpoint(
         val targetStartMs: Long,
         val allowEnvelopeFallback: Boolean,
     )
 
-    private fun buildCalibrationSchedule(
+    internal fun buildCalibrationSchedule(
         currentPosMs: Long,
         trackDurationMs: Long,
         useRecognition: Boolean,
         vocalCheckpoints: List<Long>,
     ): List<PlannedCheckpoint> {
-        val headGuard = if (trackDurationMs >= 25_000L) EARLY_FINGERPRINT_START_MS else currentPosMs
-        val earlyStart = maxOf(currentPosMs, headGuard)
         if (!useRecognition) {
             val base = vocalCheckpoints.ifEmpty {
                 val fallbackStart = maxOf(
@@ -1518,32 +1742,35 @@ class UniversalLyricEngine @JvmOverloads constructor(
             return base.take(MAX_CALIBRATION_CHECKPOINTS).map { PlannedCheckpoint(it, allowEnvelopeFallback = true) }
         }
 
-        val firstVocal = vocalCheckpoints.firstOrNull()
-        if (firstVocal != null && firstVocal <= earlyStart + EARLY_VOCAL_WAIT_THRESHOLD_MS) {
-            return vocalCheckpoints.take(MAX_CALIBRATION_CHECKPOINTS)
-                .map { PlannedCheckpoint(it, allowEnvelopeFallback = true) }
-        }
-
-        // Long instrumental intro (e.g., EDM / OST where vocals start > 14s): run fast 4s fingerprint
-        // checkpoints immediately after startup guard, keeping a vocal checkpoint as final fallback.
+        // Fingerprint recognition works on any musical segment (intro, verse, or chorus) and does
+        // not require vocal/silence breath pauses. Keep checkpoints tightly spaced (~9s apart) so
+        // 2-window consensus completes in ~18-22s even on dense-vocal tracks, snapping to a nearby
+        // vocal checkpoint (<= 4s away) whenever available to keep 8s envelope fallback active.
+        val headGuard = if (trackDurationMs >= 25_000L) EARLY_FINGERPRINT_START_MS else currentPosMs
+        val earlyStart = maxOf(currentPosMs, headGuard)
         val schedule = ArrayList<PlannedCheckpoint>(MAX_CALIBRATION_CHECKPOINTS)
-        schedule += PlannedCheckpoint(earlyStart, allowEnvelopeFallback = false)
-        val secondFpStart = earlyStart + MIN_CHECKPOINT_GAP_MS
-        if (firstVocal == null || firstVocal > secondFpStart + 6_000L) {
-            schedule += PlannedCheckpoint(secondFpStart, allowEnvelopeFallback = false)
+        for (slot in 0 until MAX_CALIBRATION_CHECKPOINTS) {
+            val base = if (slot == 0) earlyStart else schedule.last().targetStartMs + MIN_CHECKPOINT_GAP_MS
+            val snapAllowance = if (slot == MAX_CALIBRATION_CHECKPOINTS - 1 && schedule.none { it.allowEnvelopeFallback }) {
+                FINAL_VOCAL_SNAP_WAIT_MS
+            } else {
+                MAX_VOCAL_SNAP_WAIT_MS
+            }
+            val nearbyVocal = vocalCheckpoints.firstOrNull { it in base..(base + snapAllowance) }
+            if (nearbyVocal != null) {
+                schedule += PlannedCheckpoint(nearbyVocal, allowEnvelopeFallback = true)
+            } else {
+                schedule += PlannedCheckpoint(base, allowEnvelopeFallback = false)
+            }
         }
-        if (firstVocal != null) {
-            schedule += PlannedCheckpoint(firstVocal, allowEnvelopeFallback = true)
-        } else {
-            schedule += PlannedCheckpoint(secondFpStart + MIN_CHECKPOINT_GAP_MS, allowEnvelopeFallback = true)
-        }
-        return schedule.take(MAX_CALIBRATION_CHECKPOINTS)
+        return schedule
     }
 
     private data class CheckpointOutcome(
         val decision: ConsensusDecision? = null,
         val method: OffsetCalibrationMethod = OffsetCalibrationMethod.NONE,
         val sourceUnavailable: Boolean = false,
+        val interruptedByPause: Boolean = false,
     )
 
     private fun runSingleCalibrationCheckpoint(
@@ -1714,7 +1941,17 @@ class UniversalLyricEngine @JvmOverloads constructor(
                 activeCalibrationController = null
             }
         }
-        return CheckpointOutcome(decision = decision, method = method)
+        val interruptedByPause = decision == null &&
+            captureEpochSeq.get() != captureEpoch &&
+            trackEpochSeq.get() == trackEpoch &&
+            !callback.isPlaying(pkg) &&
+            !callback.isNativePublisher(pkg) &&
+            !bluetoothOffsetLocked
+        return CheckpointOutcome(
+            decision = decision,
+            method = method,
+            interruptedByPause = interruptedByPause,
+        )
     }
 
     private fun buildVerifiedOffsetCacheKey(pkg: String, cleaned: CleanedMetadata, doc: LyricDoc): String? {
@@ -1730,11 +1967,24 @@ class UniversalLyricEngine @JvmOverloads constructor(
         const val MAX_FINGERPRINT_CALIBRATION_OFFSET_MS = 12_000L
         const val MAX_FINGERPRINT_DURATION_DIFF_MS = 4_000L
         const val ENVELOPE_CALIBRATION_WINDOW_MS = 8_000L
-        const val EARLY_FINGERPRINT_START_MS = 6_000L
-        const val EARLY_VOCAL_WAIT_THRESHOLD_MS = 8_000L
-        const val MIN_CHECKPOINT_GAP_MS = 10_000L
+        const val EARLY_FINGERPRINT_START_MS = 5_000L
+        const val MAX_VOCAL_SNAP_WAIT_MS = 4_000L
+        const val FINAL_VOCAL_SNAP_WAIT_MS = 10_000L
+        const val MIN_CHECKPOINT_GAP_MS = 9_000L
         const val MAX_CALIBRATION_CHECKPOINTS = 3
         const val MAX_INTRO_WAIT_MS = 45_000L
+
+        val ACTIVE_CALIBRATION_STATES = setOf(
+            OffsetCalibrationState.WAITING_CHECKPOINT,
+            OffsetCalibrationState.CALIBRATING,
+            OffsetCalibrationState.NEED_CONFIRMATION,
+        )
+        val TERMINAL_CALIBRATION_STATES = setOf(
+            OffsetCalibrationState.LOCKED,
+            OffsetCalibrationState.KEEP_ZERO,
+            OffsetCalibrationState.DISABLED,
+            OffsetCalibrationState.UNAVAILABLE,
+        )
     }
 
     private fun publishStatus(snapshot: EngineStatusSnapshot) {

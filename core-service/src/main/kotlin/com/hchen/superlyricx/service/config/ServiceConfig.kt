@@ -133,6 +133,7 @@ enum class OffsetCalibrationState {
     IDLE,
     DISABLED,
     WAITING_CHECKPOINT,
+    PAUSED,
     CALIBRATING,
     NEED_CONFIRMATION,
     LOCKED,

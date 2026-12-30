@@ -34,6 +34,7 @@
     <string name="engine_offset_cal_disabled">已关闭</string>
     <string name="engine_offset_cal_waiting">等待采样</string>
     <string name="engine_offset_cal_waiting_cp">等待检查点 (%1$d/%2$d)</string>
+    <string name="engine_offset_cal_paused">已暂停</string>
     <string name="engine_offset_cal_calibrating">采样校准中 (%1$d/%2$d)</string>
     <string name="engine_offset_cal_confirming">待复核 (%1$s)</string>
     <string name="engine_offset_cal_locked">已锁定</string>

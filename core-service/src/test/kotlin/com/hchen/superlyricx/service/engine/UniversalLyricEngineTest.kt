@@ -41,6 +41,7 @@ import com.hchen.superlyricx.service.config.EngineLyricSource
 import com.hchen.superlyricx.service.config.EngineResolutionState
 import com.hchen.superlyricx.service.config.EngineSettings
 import com.hchen.superlyricx.service.config.EngineStatusSnapshot
+import com.hchen.superlyricx.service.config.OffsetCalibrationState
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -584,5 +585,122 @@ class UniversalLyricEngineTest {
 
         assertEquals(2_000L, calibratedOffset)
         assertEquals(2_000L, engine.currentStatus().offsetMs)
+    }
+
+    @Test
+    fun `recognition schedule keeps checkpoints tightly spaced instead of stalling on sparse vocal gaps`() {
+        val engine = UniversalLyricEngine(
+            lyricFetcher = MultiSourceLyricFetcher(emptyList()),
+            recognitionOrchestrator = RecognitionOrchestrator(),
+            audioSourceFactory = { null },
+            settingsProvider = { EngineSettings() },
+            callback = object : UniversalLyricEngine.Callback {
+                override fun isNativePublisher(packageName: String) = false
+                override fun currentPlaybackPositionMs(packageName: String) = 0L
+                override fun isPlaying(packageName: String) = true
+                override fun uidForPackage(packageName: String) = 10380
+                override fun onEngineLyricResolved(packageName: String, doc: LyricDoc, offsetMs: Long, source: EngineLyricSource) = Unit
+                override fun onEngineOffsetCalibrated(packageName: String, offsetMs: Long) = Unit
+                override fun onStatusUpdated(snapshot: EngineStatusSnapshot) = Unit
+            },
+            executor = DirectExecutor(),
+            audioExecutor = DirectExecutor(),
+        )
+
+        // Dense-vocal song: vocal checkpoints are far apart (10s, 55s, 85s).
+        // With recognition enabled, checkpoints must NOT stall to 55s/85s.
+        val denseSchedule = engine.buildCalibrationSchedule(
+            currentPosMs = 0L,
+            trackDurationMs = 240_000L,
+            useRecognition = true,
+            vocalCheckpoints = listOf(10_000L, 55_000L, 85_000L),
+        )
+        assertEquals(3, denseSchedule.size)
+        assertEquals(listOf(5_000L, 14_000L, 23_000L), denseSchedule.map { it.targetStartMs })
+        assertEquals(listOf(false, false, false), denseSchedule.map { it.allowEnvelopeFallback })
+
+        // Nearby vocal windows (within 4s snap allowance) should still snap and enable envelope fallback.
+        val snappyVocal = engine.buildCalibrationSchedule(
+            currentPosMs = 0L,
+            trackDurationMs = 240_000L,
+            useRecognition = true,
+            vocalCheckpoints = listOf(7_000L, 18_000L, 29_000L),
+        )
+        assertEquals(listOf(7_000L, 18_000L, 29_000L), snappyVocal.map { it.targetStartMs })
+        assertEquals(listOf(true, true, true), snappyVocal.map { it.allowEnvelopeFallback })
+
+        // Pure envelope mode (recognition OFF) continues to follow vocal checkpoints.
+        val envelopeOnly = engine.buildCalibrationSchedule(
+            currentPosMs = 0L,
+            trackDurationMs = 240_000L,
+            useRecognition = false,
+            vocalCheckpoints = listOf(10_000L, 55_000L, 85_000L),
+        )
+        assertEquals(listOf(10_000L, 55_000L, 85_000L), envelopeOnly.map { it.targetStartMs })
+        assertEquals(listOf(true, true, true), envelopeOnly.map { it.allowEnvelopeFallback })
+    }
+
+    @Test
+    fun `offset calibration parks in PAUSED when playback pauses and resumes cleanly on play`() {
+        val doc = LyricDoc(
+            lines = listOf(
+                LyricLine(5_000L, 9_000L, "第一句歌词"),
+                LyricLine(12_000L, 16_000L, "第二句歌词"),
+            ),
+            title = "测试歌曲",
+            artist = "测试歌手",
+            durationMs = 210_000L,
+            lyricId = "qq:test_mid_01",
+        )
+        val fetcher = MultiSourceLyricFetcher(
+            providers = listOf(object : OnlineLyricProvider {
+                override val name = "QQMusic"
+                override val catalog = LyricCatalog.QQ
+                override fun fetch(identity: TrackIdentity, cache: LyricCacheStore?) = LyricOutcome.Success(doc)
+            })
+        )
+        var playing = false
+        var livePosMs = 8_000L
+        var audioOpenCount = 0
+        val engine = UniversalLyricEngine(
+            lyricFetcher = fetcher,
+            recognitionOrchestrator = RecognitionOrchestrator(),
+            audioSourceFactory = {
+                audioOpenCount++
+                null
+            },
+            settingsProvider = {
+                EngineSettings(
+                    privilegedCaptureEnabled = true,
+                    recognitionMode = RecognitionEngineMode.DUAL,
+                    offsetCalibrationEnabled = true,
+                )
+            },
+            callback = object : UniversalLyricEngine.Callback {
+                override fun isNativePublisher(packageName: String) = false
+                override fun currentPlaybackPositionMs(packageName: String) = livePosMs
+                override fun isPlaying(packageName: String) = playing
+                override fun uidForPackage(packageName: String) = 10380
+                override fun onEngineLyricResolved(packageName: String, doc: LyricDoc, offsetMs: Long, source: EngineLyricSource) = Unit
+                override fun onEngineOffsetCalibrated(packageName: String, offsetMs: Long) = Unit
+                override fun onStatusUpdated(snapshot: EngineStatusSnapshot) = Unit
+            },
+            executor = DirectExecutor(),
+            audioExecutor = DirectExecutor(),
+        )
+
+        // Track resolves while playback is paused -> must park in PAUSED (not frozen in WAITING_CHECKPOINT).
+        engine.onMediaSnapshot(
+            MediaSnapshot("com.demo.player", title = "测试歌曲", artist = "测试歌手", durationMs = 210_000L, positionMs = 8_000L, timestampMs = 1_000L)
+        )
+        assertEquals(OffsetCalibrationState.PAUSED, engine.currentStatus().offsetCalibrationState)
+        assertEquals(0, audioOpenCount, "Must not open AudioRecord while paused")
+
+        // Playback resumes -> engine must automatically resume parked calibration and open audio capture.
+        playing = true
+        livePosMs = 10_000L
+        engine.onPlaybackResumed("com.demo.player")
+        assertEquals(1, audioOpenCount, "Resuming playback must automatically resume parked offset calibration")
+        assertEquals(OffsetCalibrationState.UNAVAILABLE, engine.currentStatus().offsetCalibrationState)
     }
 }
