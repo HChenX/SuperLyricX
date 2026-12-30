@@ -42,6 +42,11 @@
     <string name="engine_source_shazam">Shazam 识曲</string>
     <string name="engine_source_netease_afp">网易云识曲</string>
     <string name="engine_source_audd">AudD 识曲</string>
+    <string name="engine_source_with_detail">%1$s · %2$s</string>
+    <string name="engine_provider_qq">QQ 音乐</string>
+    <string name="engine_provider_kugou">酷狗</string>
+    <string name="engine_provider_netease">网易云</string>
+    <string name="engine_provider_lrclib">LRCLIB</string>
     <string name="engine_pollution_status">蓝牙歌词污染</string>
     <string name="engine_pollution_detected">已检测到</string>
     <string name="engine_pollution_clean">正常</string>

@@ -527,7 +527,7 @@ private fun EngineStatusCard(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.Top,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(
                     modifier = Modifier.weight(1f),
@@ -642,18 +642,35 @@ private fun resolutionStateLabel(state: EngineResolutionState): String = when (s
 }
 
 @Composable
-private fun lyricSourceLabel(status: EngineStatusSnapshot): String = when (status.lyricSource) {
-    EngineLyricSource.NONE -> stringResource(R.string.engine_source_none)
-    EngineLyricSource.NATIVE_API -> stringResource(R.string.engine_source_native_api)
-    EngineLyricSource.PLUGIN -> if (status.pluginName.isNotBlank()) {
-        stringResource(R.string.engine_source_plugin_named, status.pluginName)
-    } else {
-        stringResource(R.string.engine_source_plugin)
+private fun lyricSourceLabel(status: EngineStatusSnapshot): String {
+    val providerName = lyricProviderLabel(status.lyricProvider)
+    val base = when (status.lyricSource) {
+        EngineLyricSource.NONE -> stringResource(R.string.engine_source_none)
+        EngineLyricSource.NATIVE_API -> stringResource(R.string.engine_source_native_api)
+        EngineLyricSource.PLUGIN -> return if (status.pluginName.isNotBlank()) {
+            stringResource(R.string.engine_source_plugin_named, status.pluginName)
+        } else {
+            stringResource(R.string.engine_source_plugin)
+        }
+        EngineLyricSource.METADATA_ONLINE -> stringResource(R.string.engine_source_metadata_online)
+        EngineLyricSource.SHAZAM -> stringResource(R.string.engine_source_shazam)
+        EngineLyricSource.NETEASE_AFP -> stringResource(R.string.engine_source_netease_afp)
+        EngineLyricSource.AUDD -> stringResource(R.string.engine_source_audd)
     }
-    EngineLyricSource.METADATA_ONLINE -> stringResource(R.string.engine_source_metadata_online)
-    EngineLyricSource.SHAZAM -> stringResource(R.string.engine_source_shazam)
-    EngineLyricSource.NETEASE_AFP -> stringResource(R.string.engine_source_netease_afp)
-    EngineLyricSource.AUDD -> stringResource(R.string.engine_source_audd)
+    return if (providerName.isNotEmpty()) {
+        stringResource(R.string.engine_source_with_detail, base, providerName)
+    } else {
+        base
+    }
+}
+
+@Composable
+private fun lyricProviderLabel(provider: String): String = when (provider.lowercase()) {
+    "qq" -> stringResource(R.string.engine_provider_qq)
+    "kugou" -> stringResource(R.string.engine_provider_kugou)
+    "netease" -> stringResource(R.string.engine_provider_netease)
+    "lrclib" -> stringResource(R.string.engine_provider_lrclib)
+    else -> ""
 }
 
 @Composable

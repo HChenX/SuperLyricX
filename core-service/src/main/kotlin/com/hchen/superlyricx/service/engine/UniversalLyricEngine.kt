@@ -892,6 +892,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
                                 resolutionState = EngineResolutionState.MATCHED,
                                 pollutionDetected = currentStatus.pollutionDetected || cleaned.pollutionDetected,
                                 lyricSource = EngineLyricSource.METADATA_ONLINE,
+                                lyricProvider = extractLyricProvider(outcome.doc),
                                 offsetMs = 0L,
                                 offsetCalibrationState = initialCalState,
                                 offsetCalibrationMethod = OffsetCalibrationMethod.NONE,
@@ -1178,6 +1179,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
                             resolutionState = EngineResolutionState.MATCHED,
                             pollutionDetected = cleaned.pollutionDetected,
                             lyricSource = lyricSource,
+                            lyricProvider = extractLyricProvider(outcome.doc),
                             offsetMs = calibratedOffset,
                             offsetCalibrationState = recCalState,
                             offsetCalibrationMethod = recCalMethod,
@@ -1257,6 +1259,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
                             resolutionState = EngineResolutionState.MATCHED,
                             pollutionDetected = currentStatus.pollutionDetected || cleaned.pollutionDetected,
                             lyricSource = EngineLyricSource.METADATA_ONLINE,
+                            lyricProvider = extractLyricProvider(outcome.doc),
                             offsetMs = 0L,
                             offsetCalibrationState = initialCalState,
                             offsetCalibrationMethod = OffsetCalibrationMethod.NONE,
@@ -1952,6 +1955,17 @@ class UniversalLyricEngine @JvmOverloads constructor(
             method = method,
             interruptedByPause = interruptedByPause,
         )
+    }
+
+    private fun extractLyricProvider(doc: LyricDoc): String {
+        val id = doc.lyricId?.lowercase().orEmpty()
+        return when {
+            id.startsWith("qq:") -> "qq"
+            id.startsWith("kugou:") -> "kugou"
+            id.startsWith("netease:") -> "netease"
+            id.startsWith("lrclib:") -> "lrclib"
+            else -> ""
+        }
     }
 
     private fun buildVerifiedOffsetCacheKey(pkg: String, cleaned: CleanedMetadata, doc: LyricDoc): String? {

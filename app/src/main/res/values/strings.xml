@@ -42,6 +42,11 @@
     <string name="engine_source_shazam">Shazam</string>
     <string name="engine_source_netease_afp">NetEase AFP</string>
     <string name="engine_source_audd">AudD</string>
+    <string name="engine_source_with_detail">%1$s · %2$s</string>
+    <string name="engine_provider_qq">QQ Music</string>
+    <string name="engine_provider_kugou">KuGou</string>
+    <string name="engine_provider_netease">NetEase</string>
+    <string name="engine_provider_lrclib">LRCLIB</string>
     <string name="engine_pollution_status">Lyric Pollution</string>
     <string name="engine_pollution_detected">Detected</string>
     <string name="engine_pollution_clean">Clean</string>

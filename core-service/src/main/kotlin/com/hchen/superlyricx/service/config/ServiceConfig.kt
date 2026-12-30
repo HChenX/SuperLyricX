@@ -156,6 +156,7 @@ data class EngineStatusSnapshot(
     val resolutionState: EngineResolutionState = EngineResolutionState.IDLE,
     val pollutionDetected: Boolean = false,
     val lyricSource: EngineLyricSource = EngineLyricSource.NONE,
+    val lyricProvider: String = "",
     val offsetMs: Long = 0L,
     val offsetCalibrationState: OffsetCalibrationState = OffsetCalibrationState.IDLE,
     val offsetCalibrationMethod: OffsetCalibrationMethod = OffsetCalibrationMethod.NONE,
@@ -173,6 +174,7 @@ data class EngineStatusSnapshot(
         put("resolutionState", resolutionState.name)
         put("pollutionDetected", pollutionDetected)
         put("lyricSource", lyricSource.name)
+        if (lyricProvider.isNotEmpty()) put("lyricProvider", lyricProvider)
         put("offsetMs", offsetMs)
         put("offsetCalibrationState", offsetCalibrationState.name)
         put("offsetCalibrationMethod", offsetCalibrationMethod.name)
@@ -200,6 +202,7 @@ data class EngineStatusSnapshot(
                     lyricSource = runCatching {
                         EngineLyricSource.valueOf(obj.optString("lyricSource", "NONE"))
                     }.getOrDefault(EngineLyricSource.NONE),
+                    lyricProvider = obj.optString("lyricProvider", ""),
                     offsetMs = obj.optLong("offsetMs", 0L),
                     offsetCalibrationState = runCatching {
                         OffsetCalibrationState.valueOf(obj.optString("offsetCalibrationState", "IDLE"))
