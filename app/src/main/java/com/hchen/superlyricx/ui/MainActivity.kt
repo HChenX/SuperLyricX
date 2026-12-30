@@ -45,6 +45,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -84,6 +85,7 @@ import com.hchen.superlyricx.ui.viewmodel.MainViewModelFactory
 import com.hchen.superlyricx.ui.viewmodel.PluginViewModel
 import com.hchen.superlyricx.ui.viewmodel.PluginViewModelFactory
 import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.Badge
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
@@ -222,14 +224,26 @@ class MainActivity : ComponentActivity() {
     ) {
         val pagerState = LocalPagerState.current
         val handlePagerChange = LocalHandlePagerChange.current
+        val pluginUiState by LocalPluginViewModel.current.state.collectAsState()
+        val updatableCount = pluginUiState.updatableCount
         val backdrop = rememberBlurBackdrop()
         val blurActive = backdrop != null
         val labels = navigationItems.map { stringResource(it.labelRes) }
-        val glassItems = remember(labels) {
+        val glassItems = remember(labels, updatableCount) {
             navigationItems.mapIndexed { idx, item ->
+                val countBadge: (@Composable () -> Unit)? = if (item.index == 1 && updatableCount > 0) {
+                    {
+                        Badge {
+                            Text(if (updatableCount > 99) "99+" else updatableCount.toString())
+                        }
+                    }
+                } else {
+                    null
+                }
                 GlassNavigationItem(
                     icon = item.icon,
                     label = labels[idx],
+                    badge = countBadge,
                 )
             }
         }
@@ -284,6 +298,8 @@ class MainActivity : ComponentActivity() {
         val sidebarListState = rememberLazyListState()
         val pagerState = LocalPagerState.current
         val handlePagerChange = LocalHandlePagerChange.current
+        val pluginUiState by LocalPluginViewModel.current.state.collectAsState()
+        val updatableCount = pluginUiState.updatableCount
         val backdrop = rememberBlurBackdrop()
         val sidebarBackdrop = rememberBlurBackdrop()
 
@@ -339,6 +355,13 @@ class MainActivity : ComponentActivity() {
                                                     title = stringResource(item.labelRes),
                                                     onClick = { handlePagerChange(true, item.index) },
                                                     holdDownState = pagerState.currentPage == item.index,
+                                                    endActions = {
+                                                        if (item.index == 1 && updatableCount > 0) {
+                                                            Badge {
+                                                                Text(if (updatableCount > 99) "99+" else updatableCount.toString())
+                                                            }
+                                                        }
+                                                    },
                                                 )
                                             }
                                         }

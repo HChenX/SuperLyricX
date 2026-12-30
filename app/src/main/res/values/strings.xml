@@ -210,6 +210,14 @@
     <string name="plugins_install">Install</string>
     <string name="plugins_update">Update</string>
     <string name="plugins_installed_badge">Installed</string>
+    <string name="plugins_updatable_badge">Update</string>
+    <string name="plugins_update_available_title">Update Available</string>
+    <string name="plugins_update_dialog_title">Plugin Update</string>
+    <string name="plugins_update_dialog_confirm">Update</string>
+    <string name="plugins_changelog_title">Release Notes</string>
+    <string name="plugins_changelog_empty">No release notes provided for this update.</string>
+    <string name="plugins_store_updates_section">Updates Available (%1$d)</string>
+    <string name="plugins_store_all_section">All Plugins</string>
     <string name="plugins_connecting_short">Connect</string>
     <string name="plugins_verifying_short">Install…</string>
     <string name="plugins_install_success">Installed %1$s</string>

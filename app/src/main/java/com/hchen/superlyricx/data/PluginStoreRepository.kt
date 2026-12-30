@@ -60,6 +60,7 @@ data class StorePluginItem(
     val permissions: List<String>,
     val updatedAt: String,
     val iconUrl: String = "",
+    val changelog: String = "",
 )
 
 data class StoreIndexResult(
@@ -483,6 +484,7 @@ class PluginStoreRepository(
                         permissions = readStringList(o.optJSONArray("permissions")),
                         updatedAt = o.optString("updatedAt", ""),
                         iconUrl = rewriteMirrorUrl(o.optString("iconUrl", "").trim(), sourceUrl),
+                        changelog = o.optString("changelog", "").trim(),
                     )
                 )
             }

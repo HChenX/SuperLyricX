@@ -48,7 +48,10 @@ sealed class PendingPluginInstall {
     data class FromStore(
         val item: StorePluginItem,
         val conflicts: List<ScopeConflictDetector.ScopeConflict>,
-    ) : PendingPluginInstall()
+        val installedVersion: String? = null,
+    ) : PendingPluginInstall() {
+        val isUpdate: Boolean get() = installedVersion != null
+    }
 
     data class FromLocalFile(
         val stagedFile: File,
@@ -88,6 +91,7 @@ data class PluginUiState(
     val activeScope: Set<String> = emptySet(),
     val conflictsByPluginId: Map<String, List<ScopeConflictDetector.ScopeConflict>> = emptyMap(),
     val storeItems: List<StorePluginItem> = emptyList(),
+    val pinnedStoreUpdateIds: Set<String> = emptySet(),
     val storeRegistryUrl: String = PluginStoreRepository.DEFAULT_GITHUB_INDEX_URL,
     val isRefreshingInstalled: Boolean = false,
     val isLoadingStore: Boolean = false,
@@ -97,7 +101,24 @@ data class PluginUiState(
     val pendingScopePrompt: PendingScopePrompt? = null,
     val pendingConflictEnable: PendingConflictEnablePrompt? = null,
     val selectedKindFilter: PluginKind? = null,
-)
+) {
+    val updatableStoreById: Map<String, StorePluginItem>
+        get() {
+            if (installed.isEmpty() || storeItems.isEmpty()) return emptyMap()
+            val installedById = installed.associateBy { it.manifest.id }
+            val result = LinkedHashMap<String, StorePluginItem>()
+            for (item in storeItems) {
+                val rec = installedById[item.id] ?: continue
+                if (item.versionCode > rec.manifest.versionCode) {
+                    result[item.id] = item
+                }
+            }
+            return result
+        }
+
+    val updatableCount: Int
+        get() = updatableStoreById.size
+}
 
 class PluginViewModel(
     appContext: Context,
@@ -117,6 +138,7 @@ class PluginViewModel(
 
     init {
         refreshInstalledAndRuntime()
+        refreshStore()
     }
 
     fun refreshInstalledAndRuntime(showRefreshIndicator: Boolean = false) {
@@ -148,8 +170,17 @@ class PluginViewModel(
             val res = withContext(Dispatchers.IO) { storeRepo.fetchStoreIndex() }
             res.fold(
                 onSuccess = { index ->
+                    val installedById = _state.value.installed.associateBy { it.manifest.id }
+                    val freshUpdatable = index.plugins
+                        .filter { item ->
+                            val rec = installedById[item.id]
+                            rec != null && item.versionCode > rec.manifest.versionCode
+                        }
+                        .map { it.id }
+                        .toSet()
                     _state.value = _state.value.copy(
                         storeItems = index.plugins,
+                        pinnedStoreUpdateIds = freshUpdatable,
                         isLoadingStore = false,
                         storeError = null,
                     )
@@ -186,13 +217,23 @@ class PluginViewModel(
             kind = item.kind,
             targetPackages = item.targetPackages,
         )
+        val existing = _state.value.installed.firstOrNull { it.manifest.id == item.id }
+        val installedVersion = if (existing != null && item.versionCode > existing.manifest.versionCode) {
+            existing.manifest.version
+        } else {
+            null
+        }
         val conflicts = ScopeConflictDetector.detectConflicts(
             candidate = candidateManifest,
             others = _state.value.installed,
             onlyEnabled = false,
         )
         _state.value = _state.value.copy(
-            pendingInstall = PendingPluginInstall.FromStore(item, conflicts),
+            pendingInstall = PendingPluginInstall.FromStore(
+                item = item,
+                conflicts = conflicts,
+                installedVersion = installedVersion,
+            ),
         )
     }
 
@@ -457,6 +498,7 @@ class PluginViewModel(
             val cleanup = withContext(Dispatchers.IO) { pluginRepo.uninstall(pluginId) }
             _state.value = _state.value.copy(
                 installed = cleanup.updatedRecords,
+                pinnedStoreUpdateIds = _state.value.pinnedStoreUpdateIds - pluginId,
                 conflictsByPluginId = computeConflictMap(cleanup.updatedRecords),
             )
             refreshInstalledAndRuntime()

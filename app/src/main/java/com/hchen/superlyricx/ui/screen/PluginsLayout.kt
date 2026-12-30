@@ -55,6 +55,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -128,6 +129,7 @@ import com.hchen.superlyricx.ui.viewmodel.PluginViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import top.yukonga.miuix.kmp.basic.Badge
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Icon
@@ -309,14 +311,28 @@ fun PluginsLayout(
                                 .fillMaxWidth()
                                 .padding(horizontal = 12.dp, vertical = 6.dp),
                         ) {
-                            MiuixSegmentedTabs(
-                                tabs = topTabs,
-                                selectedIndex = subPagerState.currentPage,
-                                backdrop = backdrop,
-                                onSelect = { target ->
-                                    scope.launch { subPagerState.animateScrollToPage(target) }
-                                },
-                            )
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                MiuixSegmentedTabs(
+                                    tabs = topTabs,
+                                    selectedIndex = subPagerState.currentPage,
+                                    backdrop = backdrop,
+                                    onSelect = { target ->
+                                        scope.launch { subPagerState.animateScrollToPage(target) }
+                                    },
+                                )
+                                if (uiState.updatableCount > 0) {
+                                    Row(modifier = Modifier.matchParentSize()) {
+                                        Spacer(Modifier.weight(1f))
+                                        Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                                            Badge(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(top = 7.dp, end = 16.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     },
                 )
@@ -449,6 +465,7 @@ fun PluginsLayout(
                             runtimeState = runtimeState,
                             scopeMissing = record.manifest.supportsAppHook && missingScopes.isNotEmpty(),
                             hasConflict = conflicts.isNotEmpty(),
+                            availableUpdate = uiState.updatableStoreById[record.manifest.id],
                             onClick = {
                                 searchExpanded = false
                                 selectedDetailPluginId = record.manifest.id
@@ -463,7 +480,7 @@ fun PluginsLayout(
                     items(matchedStore, key = { "s_store_${it.id}" }) { item ->
                         StorePluginCard(
                             item = item,
-                            installedVersionCode = installedMap[item.id]?.manifest?.versionCode,
+                            installedRecord = installedMap[item.id],
                             installProgress = uiState.installingPlugins[item.id],
                             viewModel = viewModel,
                             onInstallClick = {
@@ -486,12 +503,35 @@ fun PluginsLayout(
         }
     }
 
-    var cachedPendingInstall by remember { mutableStateOf<PendingPluginInstall?>(null) }
     val pendingInstall = uiState.pendingInstall
-    if (pendingInstall != null) cachedPendingInstall = pendingInstall
+    val pendingUpdate = (pendingInstall as? PendingPluginInstall.FromStore)?.takeIf { it.isUpdate }
+    val pendingFreshInstall = pendingInstall?.takeIf { pendingUpdate == null }
+
+    var cachedPendingInstall by remember { mutableStateOf<PendingPluginInstall?>(null) }
+    if (pendingFreshInstall != null) cachedPendingInstall = pendingFreshInstall
     PluginRiskConfirmDialog(
-        show = pendingInstall != null,
+        show = pendingFreshInstall != null,
         pending = cachedPendingInstall,
+        viewModel = viewModel,
+        backdrop = glassBackdrop,
+        onDismiss = { viewModel.dismissPendingInstall() },
+        onConfirm = {
+            viewModel.confirmPendingInstall { ok, info ->
+                val msg = if (ok) {
+                    context.getString(R.string.plugins_install_success, info)
+                } else {
+                    context.getString(R.string.plugins_install_failed, info)
+                }
+                Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+            }
+        },
+    )
+
+    var cachedPendingUpdate by remember { mutableStateOf<PendingPluginInstall.FromStore?>(null) }
+    if (pendingUpdate != null) cachedPendingUpdate = pendingUpdate
+    PluginUpdateConfirmDialog(
+        show = pendingUpdate != null,
+        pending = cachedPendingUpdate,
         viewModel = viewModel,
         backdrop = glassBackdrop,
         onDismiss = { viewModel.dismissPendingInstall() },
@@ -556,6 +596,8 @@ fun PluginsLayout(
         cachedDetailRuntime = uiState.runtimeStates[currentDetail.manifest.id]
         cachedDetailConflicts = uiState.conflictsByPluginId[currentDetail.manifest.id].orEmpty()
     }
+    val detailUpdateItem = cachedDetailRecord?.let { uiState.updatableStoreById[it.manifest.id] }
+    val detailInstallProgress = cachedDetailRecord?.let { uiState.installingPlugins[it.manifest.id] }
     PluginDetailBottomSheet(
         show = currentDetail != null,
         record = cachedDetailRecord,
@@ -564,9 +606,12 @@ fun PluginsLayout(
         runtimeState = cachedDetailRuntime,
         activeScope = uiState.activeScope,
         conflicts = cachedDetailConflicts,
+        availableUpdate = detailUpdateItem,
+        installProgress = detailInstallProgress,
         viewModel = viewModel,
         backdrop = glassBackdrop,
         onDismiss = { selectedDetailPluginId = null },
+        onUpdateClick = { item -> viewModel.prepareStoreInstall(item) },
         onRequestUninstall = {
             cachedDetailRecord?.let { pendingUninstallPlugin = it }
         },
@@ -649,6 +694,7 @@ private fun InstalledPluginsPage(
                         runtimeState = runtimeState,
                         scopeMissing = record.manifest.supportsAppHook && missingScopes.isNotEmpty(),
                         hasConflict = conflicts.isNotEmpty(),
+                        availableUpdate = uiState.updatableStoreById[record.manifest.id],
                         onClick = { onSelectDetail(record) },
                         modifier = Modifier.animateItem(),
                     )
@@ -756,10 +802,36 @@ private fun StorePluginsPage(
                                 )
                             }
                             else -> {
-                                for (item in filtered) {
+                                val pinnedIds = uiState.pinnedStoreUpdateIds
+                                val pinnedItems = filtered.filter { item ->
+                                    val rec = installedMap[item.id]
+                                    item.id in pinnedIds || (rec != null && item.versionCode > rec.manifest.versionCode)
+                                }
+                                val regularItems = filtered.filter { item -> item !in pinnedItems }
+                                if (pinnedItems.isNotEmpty()) {
+                                    SmallTitle(
+                                        text = stringResource(R.string.plugins_store_updates_section, pinnedItems.size),
+                                    )
+                                    for (item in pinnedItems) {
+                                        StorePluginCard(
+                                            item = item,
+                                            installedRecord = installedMap[item.id],
+                                            installProgress = uiState.installingPlugins[item.id],
+                                            viewModel = viewModel,
+                                            onInstallClick = { onInstallClick(item) },
+                                            onOpenRepo = { onOpenRepo(item.repoUrl) },
+                                        )
+                                    }
+                                    if (regularItems.isNotEmpty()) {
+                                        SmallTitle(
+                                            text = stringResource(R.string.plugins_store_all_section),
+                                        )
+                                    }
+                                }
+                                for (item in regularItems) {
                                     StorePluginCard(
                                         item = item,
-                                        installedVersionCode = installedMap[item.id]?.manifest?.versionCode,
+                                        installedRecord = installedMap[item.id],
                                         installProgress = uiState.installingPlugins[item.id],
                                         viewModel = viewModel,
                                         onInstallClick = { onInstallClick(item) },
@@ -842,6 +914,7 @@ private fun InstalledPluginCard(
     runtimeState: PluginRuntimeState?,
     scopeMissing: Boolean,
     hasConflict: Boolean,
+    availableUpdate: StorePluginItem? = null,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -887,6 +960,9 @@ private fun InstalledPluginCard(
                     Text(
                         text = buildString {
                             append("v").append(manifest.version)
+                            if (availableUpdate != null) {
+                                append(" → v").append(availableUpdate.version)
+                            }
                             if (manifest.author.isNotBlank()) append(" · ").append(manifest.author)
                         },
                         fontSize = 12.sp,
@@ -925,6 +1001,13 @@ private fun InstalledPluginCard(
                     fg = colorScheme.onSecondaryVariant,
                 )
                 SmallBadge(text = statusText, bg = statusBg, fg = statusFg)
+                if (availableUpdate != null) {
+                    SmallBadge(
+                        text = stringResource(R.string.plugins_updatable_badge),
+                        bg = Color(0xFFFF6D00).copy(alpha = 0.14f),
+                        fg = Color(0xFFE65100),
+                    )
+                }
                 if (hasConflict) {
                     SmallBadge(
                         text = stringResource(R.string.plugins_status_conflict),
@@ -950,13 +1033,15 @@ private fun InstalledPluginCard(
 @Composable
 private fun StorePluginCard(
     item: StorePluginItem,
-    installedVersionCode: Int?,
+    installedRecord: InstalledPluginRecord?,
     installProgress: PluginInstallProgress?,
     viewModel: PluginViewModel,
     onInstallClick: () -> Unit,
     onOpenRepo: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val installedVersionCode = installedRecord?.manifest?.versionCode
+    val isUpdatable = installedRecord != null && item.versionCode > installedRecord.manifest.versionCode
     Card(
         modifier = modifier
             .fillMaxWidth()
@@ -993,7 +1078,15 @@ private fun StorePluginCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "v${item.version} · ${item.author.ifBlank { item.id }}",
+                        text = buildString {
+                            if (isUpdatable) {
+                                append("v").append(installedRecord.manifest.version)
+                                append(" → v").append(item.version)
+                            } else {
+                                append("v").append(item.version)
+                            }
+                            append(" · ").append(item.author.ifBlank { item.id })
+                        },
                         fontSize = 12.sp,
                         color = colorScheme.onSurfaceVariantSummary,
                         maxLines = 1,
@@ -1335,6 +1428,164 @@ private fun PluginRiskConfirmDialog(
 }
 
 /**
+ * Dedicated update confirmation dialog displaying version transition and scrollable
+ * release notes (with capped height so long changelogs never overflow the dialog).
+ */
+@Composable
+private fun PluginUpdateConfirmDialog(
+    show: Boolean,
+    pending: PendingPluginInstall.FromStore?,
+    viewModel: PluginViewModel,
+    backdrop: Backdrop?,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    GlassDialog(
+        show = show && pending != null,
+        backdrop = backdrop,
+        title = stringResource(R.string.plugins_update_dialog_title),
+        onDismissRequest = onDismiss,
+    ) {
+        if (pending == null) return@GlassDialog
+        val item = pending.item
+        val fromVersion = pending.installedVersion.orEmpty()
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            GlassCard(
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    PluginIconAvatar(
+                        name = item.name,
+                        remotePluginId = item.id,
+                        remoteIconUrl = item.iconUrl,
+                        remoteCacheVersion = item.sha256,
+                        viewModel = viewModel,
+                        size = 42.dp,
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = item.name,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = if (fromVersion.isNotBlank()) {
+                                "v$fromVersion → v${item.version}"
+                            } else {
+                                "v${item.version}"
+                            },
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = colorScheme.onSurfaceVariantSummary,
+                        )
+                    }
+                }
+            }
+
+            GlassCard(
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.plugins_changelog_title),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = colorScheme.onSurfaceVariantSummary,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 240.dp)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        Text(
+                            text = item.changelog.ifBlank { stringResource(R.string.plugins_changelog_empty) },
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp,
+                            color = if (item.changelog.isNotBlank()) {
+                                colorScheme.onSurface
+                            } else {
+                                colorScheme.onSurfaceVariantSummary
+                            },
+                            textAlign = TextAlign.Start,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+
+            if (pending.conflicts.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(colorScheme.errorContainer)
+                        .padding(10.dp),
+                ) {
+                    Text(
+                        text = stringResource(
+                            R.string.plugins_conflict_install_warning,
+                            formatConflictList(pending.conflicts),
+                        ),
+                        fontSize = 12.sp,
+                        color = colorScheme.onErrorContainer,
+                        lineHeight = 17.sp,
+                        textAlign = TextAlign.Start,
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                GlassDialogButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.Reject)
+                        onDismiss()
+                    },
+                    modifier = Modifier.weight(1f),
+                    role = GlassDialogButtonRole.Normal,
+                ) {
+                    DialogButtonLabel(stringResource(android.R.string.cancel))
+                }
+                GlassDialogButton(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                        onConfirm()
+                    },
+                    modifier = Modifier.weight(1f),
+                    role = GlassDialogButtonRole.Primary,
+                ) {
+                    DialogButtonLabel(stringResource(R.string.plugins_update_dialog_confirm))
+                }
+            }
+        }
+    }
+}
+
+/**
  * Standard Miuix [GlassBottomSheet] for plugin enablement, declarative configuration,
  * full non-truncated metadata, dispatch priority ordering, and uninstallation.
  */
@@ -1348,9 +1599,12 @@ private fun PluginDetailBottomSheet(
     runtimeState: PluginRuntimeState?,
     activeScope: Set<String>,
     conflicts: List<ScopeConflictDetector.ScopeConflict>,
+    availableUpdate: StorePluginItem?,
+    installProgress: PluginInstallProgress?,
     viewModel: PluginViewModel,
     backdrop: Backdrop?,
     onDismiss: () -> Unit,
+    onUpdateClick: (StorePluginItem) -> Unit,
     onRequestUninstall: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -1426,6 +1680,45 @@ private fun PluginDetailBottomSheet(
                                 )
                                 SmallBadge(text = statusText, bg = statusBg, fg = statusFg)
                             }
+                        }
+                    }
+
+                    if (availableUpdate != null || installProgress != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.plugins_update_available_title),
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = colorScheme.onSurface,
+                                )
+                                Text(
+                                    text = if (availableUpdate != null) {
+                                        "v${manifest.version} → v${availableUpdate.version}"
+                                    } else {
+                                        "v${manifest.version}"
+                                    },
+                                    fontSize = 12.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = colorScheme.onSurfaceVariantSummary,
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            StoreInstallActionButton(
+                                installedVersionCode = manifest.versionCode,
+                                itemVersionCode = availableUpdate?.versionCode ?: (manifest.versionCode + 1),
+                                installProgress = installProgress,
+                                onClick = { availableUpdate?.let(onUpdateClick) },
+                            )
                         }
                     }
 
