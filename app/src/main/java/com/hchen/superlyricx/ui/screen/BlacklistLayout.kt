@@ -74,7 +74,10 @@ import com.hchen.superlyricx.data.BlacklistAppItem
 import com.hchen.superlyricx.data.InstalledAppRepository
 import com.hchen.superlyricx.service.config.SlxPrefs
 import com.hchen.superlyricx.ui.data.LocalViewModel
+import com.hchen.superlyricx.ui.data.LocalWideScreenChrome
 import com.hchen.superlyricx.ui.data.UIConstants
+import com.hchen.superlyricx.ui.data.wideScreenHorizontalPadding
+import com.hchen.superlyricx.ui.data.wideScreenSearchPadding
 import com.hchen.superlyricx.ui.effect.rememberBlurBackdrop
 import com.hchen.superlyricx.ui.navigation.GlassBackNavigationIcon
 import com.hchen.superlyricx.ui.navigation.LocalNavigator
@@ -123,6 +126,7 @@ fun BlacklistLayout(
     val scope = rememberCoroutineScope()
     val navigator = LocalNavigator.current
     val viewModel = LocalViewModel.current
+    val wideChrome = LocalWideScreenChrome.current
     val settings by viewModel.settings.collectAsState()
     val blacklisted = settings.blacklistedPackages
 
@@ -289,12 +293,16 @@ fun BlacklistLayout(
                         progressiveBlur = blurActive,
                         backdrop = backdrop,
                         scrollBehavior = scrollBehavior,
+                        defaultWindowInsetsPadding = false,
+                        centerObstructionStart = wideChrome.centerObstructionStart(),
                         backgroundAlpha = { searchBarAlpha },
-                        contentModifier = Modifier.glassSearchBarTransition(
-                            expanded = searchExpanded,
-                            blurEnabled = blurActive,
-                            barAlpha = { searchBarAlpha },
-                        ),
+                        contentModifier = Modifier
+                            .wideScreenHorizontalPadding(wideChrome)
+                            .glassSearchBarTransition(
+                                expanded = searchExpanded,
+                                blurEnabled = blurActive,
+                                barAlpha = { searchBarAlpha },
+                            ),
                         navigationIcon = {
                             GlassBackNavigationIcon(onClick = { navigator.pop() })
                         },
@@ -342,7 +350,9 @@ fun BlacklistLayout(
                         contentPadding = PaddingValues(top = topPadding),
                         topAppBarScrollBehavior = scrollBehavior,
                         refreshTexts = refreshTexts,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .wideScreenHorizontalPadding(wideChrome),
                     ) {
                         LazyColumn(
                             state = listState,
@@ -468,6 +478,7 @@ fun BlacklistLayout(
             expanded = searchExpanded,
             onDismissRequest = { searchExpanded = false },
             label = stringResource(R.string.blacklist_search_hint),
+            modifier = Modifier.wideScreenSearchPadding(wideChrome),
             scrollOffset = {
                 if (searchListState.firstVisibleItemIndex > 0) 200f
                 else searchListState.firstVisibleItemScrollOffset.toFloat()

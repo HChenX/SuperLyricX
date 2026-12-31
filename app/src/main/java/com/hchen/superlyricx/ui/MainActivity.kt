@@ -185,32 +185,54 @@ class MainActivity : ComponentActivity() {
                 } else {
                     NavSwipeDirection.LeftToRight
                 }
+                val layoutDirection = LocalLayoutDirection.current
+                val safeHorizontalPadding = WindowInsets.displayCutout
+                    .union(WindowInsets.navigationBars)
+                    .asPaddingValues()
+                val safeStart = safeHorizontalPadding.calculateStartPadding(layoutDirection)
+                val safeEnd = safeHorizontalPadding.calculateEndPadding(layoutDirection)
+                val safeTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
 
-                NavDisplay(
-                    backStack = backStack,
-                    modifier = Modifier.fillMaxSize(),
-                    onBack = { navigator.pop() },
-                    transition = NavTransitions.MiuixDefault,
-                    effects = effects,
-                ) {
-                    entry<AppRoute.Main>(swipeDismiss = swipeBackDirection) {
-                        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                            val isWideScreen = UIConstants.isWideScreen(maxWidth.value, maxHeight.value)
-                            if (isWideScreen) {
-                                WideScreenLayout(
-                                    showUnavailable = showUnavailable,
-                                    onDismissUnavailable = { showUnavailable = false },
-                                )
-                            } else {
-                                CompactScreenLayout(
-                                    showUnavailable = showUnavailable,
-                                    onDismissUnavailable = { showUnavailable = false },
-                                )
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val isWideScreen = UIConstants.isWideScreen(maxWidth.value, maxHeight.value)
+                    if (isWideScreen) {
+                        WideScreenHost(
+                            backStack = backStack,
+                            navigator = navigator,
+                            effects = effects,
+                            swipeBackDirection = swipeBackDirection,
+                            safeStart = safeStart,
+                            safeEnd = safeEnd,
+                            safeTop = safeTop,
+                            showUnavailable = showUnavailable,
+                            onDismissUnavailable = { showUnavailable = false },
+                        )
+                    } else {
+                        val compactChrome = remember(safeStart, safeEnd) {
+                            WideScreenChrome(
+                                contentStartPadding = { safeStart },
+                                contentEndPadding = { safeEnd },
+                            )
+                        }
+                        CompositionLocalProvider(LocalWideScreenChrome provides compactChrome) {
+                            NavDisplay(
+                                backStack = backStack,
+                                modifier = Modifier.fillMaxSize(),
+                                onBack = { navigator.pop() },
+                                transition = NavTransitions.MiuixDefault,
+                                effects = effects,
+                            ) {
+                                entry<AppRoute.Main>(swipeDismiss = swipeBackDirection) {
+                                    CompactScreenLayout(
+                                        showUnavailable = showUnavailable,
+                                        onDismissUnavailable = { showUnavailable = false },
+                                    )
+                                }
+                                entry<AppRoute.Blacklist>(swipeDismiss = swipeBackDirection) {
+                                    BlacklistLayout()
+                                }
                             }
                         }
-                    }
-                    entry<AppRoute.Blacklist>(swipeDismiss = swipeBackDirection) {
-                        BlacklistLayout()
                     }
                 }
             }
@@ -283,7 +305,14 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun WideScreenLayout(
+    private fun WideScreenHost(
+        backStack: top.yukonga.miuix.kmp.nav.core.NavBackStack,
+        navigator: Navigator,
+        effects: NavDisplayEffects,
+        swipeBackDirection: NavSwipeDirection,
+        safeStart: Dp,
+        safeEnd: Dp,
+        safeTop: Dp,
         showUnavailable: Boolean,
         onDismissUnavailable: () -> Unit,
         modifier: Modifier = Modifier,
@@ -295,13 +324,6 @@ class MainActivity : ComponentActivity() {
         val backdrop = rememberBlurBackdrop()
         val blurActive = backdrop != null
         val railState = rememberGlassNavigationRailState(initialExpanded = false)
-        val layoutDirection = LocalLayoutDirection.current
-        val safeHorizontalPadding = WindowInsets.displayCutout
-            .union(WindowInsets.navigationBars)
-            .asPaddingValues()
-        val safeStart = safeHorizontalPadding.calculateStartPadding(layoutDirection)
-        val safeEnd = safeHorizontalPadding.calculateEndPadding(layoutDirection)
-        val safeTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         val labels = navigationItems.map { stringResource(it.labelRes) }
         val glassItems = remember(labels, updatableCount) {
             navigationItems.mapIndexed { idx, item ->
@@ -359,18 +381,44 @@ class MainActivity : ComponentActivity() {
                             .fillMaxSize()
                             .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier),
                     ) {
-                        UiContent(
-                            paddingValues = PaddingValues(
-                                top = innerPadding.calculateTopPadding(),
-                                bottom = innerPadding.calculateBottomPadding(),
-                            ),
-                            isWideScreen = true,
-                        )
+                        NavDisplay(
+                            backStack = backStack,
+                            modifier = Modifier.fillMaxSize(),
+                            onBack = { navigator.pop() },
+                            transition = NavTransitions.MiuixDefault,
+                            effects = effects,
+                        ) {
+                            entry<AppRoute.Main>(swipeDismiss = swipeBackDirection) {
+                                val mainChrome = remember(wideChrome, navigator) {
+                                    wideChrome.whenHidden { navigator.backStack.lastOrNull() != AppRoute.Main }
+                                }
+                                CompositionLocalProvider(LocalWideScreenChrome provides mainChrome) {
+                                    UiContent(
+                                        paddingValues = PaddingValues(
+                                            top = innerPadding.calculateTopPadding(),
+                                            bottom = innerPadding.calculateBottomPadding(),
+                                        ),
+                                        isWideScreen = true,
+                                    )
+                                }
+                            }
+                            entry<AppRoute.Blacklist>(swipeDismiss = swipeBackDirection) {
+                                val blacklistChrome = remember(wideChrome, navigator) {
+                                    wideChrome.whenHidden { navigator.backStack.lastOrNull() != AppRoute.Blacklist }
+                                }
+                                CompositionLocalProvider(LocalWideScreenChrome provides blacklistChrome) {
+                                    BlacklistLayout()
+                                }
+                            }
+                        }
                     }
                     GlassNavigationRail(
                         items = glassItems,
                         selectedIndex = pagerState.currentPage,
                         onSelect = { target ->
+                            if (navigator.backStack.lastOrNull() !is AppRoute.Main) {
+                                navigator.popToMain()
+                            }
                             handlePagerChange(railState.expanded, target)
                         },
                         backdrop = if (blurActive) backdrop else null,

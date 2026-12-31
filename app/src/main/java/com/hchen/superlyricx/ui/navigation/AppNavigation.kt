@@ -71,6 +71,12 @@ class Navigator(
             backStack.removeLastOrNull()
         }
     }
+
+    fun popToMain() {
+        while (backStack.size > 1) {
+            backStack.removeLastOrNull()
+        }
+    }
 }
 
 val LocalNavigator = staticCompositionLocalOf<Navigator> {
