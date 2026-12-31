@@ -30,6 +30,8 @@ import androidx.annotation.Nullable;
 
 import com.hchen.superlyricx.service.config.SlxPrefs;
 
+import java.util.function.Consumer;
+
 /**
  * Module-private Binder (`super_lyric.x.status`) exposed only to `com.hchen.superlyricx`
  * so the Home UI can query live engine status and trigger cache clearing without extending
@@ -39,9 +41,9 @@ public final class SuperLyricXStatusService extends Binder {
     @NonNull
     private final LyricRuntime mRuntime;
     @NonNull
-    private final Runnable mReloadConfig;
+    private final Consumer<String> mReloadConfig;
 
-    public SuperLyricXStatusService(@NonNull LyricRuntime runtime, @NonNull Runnable reloadConfig) {
+    public SuperLyricXStatusService(@NonNull LyricRuntime runtime, @NonNull Consumer<String> reloadConfig) {
         mRuntime = runtime;
         mReloadConfig = reloadConfig;
     }
@@ -69,7 +71,8 @@ public final class SuperLyricXStatusService extends Binder {
                 yield true;
             }
             case SlxPrefs.TX_RELOAD_CONFIG -> {
-                mReloadConfig.run();
+                String configJson = data.dataAvail() > 0 ? data.readString() : null;
+                mReloadConfig.accept(configJson);
                 if (reply != null) {
                     reply.writeNoException();
                 }

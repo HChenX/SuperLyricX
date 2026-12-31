@@ -81,4 +81,25 @@ class BlacklistConfigTest {
         assertEquals(OffsetCalibrationMethod.FINGERPRINT, snapshot.offsetCalibrationMethod)
         assertEquals(1200L, snapshot.offsetProvisionalMs)
     }
+
+    @Test
+    fun `EngineSettings JSON round-trip preserves blacklist and log level`() {
+        val original = EngineSettings(
+            privilegedCaptureEnabled = false,
+            hookCaptureBypassEnabled = true,
+            auddApiKey = "secret-key",
+            offsetCalibrationEnabled = false,
+            blacklistedPackages = setOf("tv.danmaku.bili", "com.ss.android.ugc.aweme", "android"),
+        )
+        val json = original.toJson(logLevelIndex = 3)
+        val parsed = EngineSettings.fromJson(json)
+        assertTrue(parsed != null)
+        val (restored, logLevel) = parsed!!
+        assertEquals(false, restored.privilegedCaptureEnabled)
+        assertEquals(true, restored.hookCaptureBypassEnabled)
+        assertEquals("secret-key", restored.auddApiKey)
+        assertEquals(false, restored.offsetCalibrationEnabled)
+        assertEquals(setOf("com.ss.android.ugc.aweme", "tv.danmaku.bili"), restored.blacklistedPackages)
+        assertEquals(3, logLevel)
+    }
 }

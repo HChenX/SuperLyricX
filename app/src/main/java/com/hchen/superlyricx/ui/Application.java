@@ -124,6 +124,7 @@ public class Application extends android.app.Application implements XposedServic
                     .putString(SlxPrefs.KEY_RECOGNITION_MODE, remote.getString(SlxPrefs.KEY_RECOGNITION_MODE, "DUAL"))
                     .putString(SlxPrefs.KEY_AUDD_API_KEY, remote.getString(SlxPrefs.KEY_AUDD_API_KEY, ""))
                     .putBoolean(SlxPrefs.KEY_OFFSET_CALIBRATION, remote.getBoolean(SlxPrefs.KEY_OFFSET_CALIBRATION, true))
+                    .putString(SlxPrefs.KEY_BLACKLISTED_PACKAGES, remote.getString(SlxPrefs.KEY_BLACKLISTED_PACKAGES, ""))
                     .apply();
             }
             for (Consumer<SharedPreferences> l : snapshot) {

@@ -255,6 +255,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
         options: SubmitOptions,
     ): Boolean {
         if (packageName.isBlank() || doc.isEmpty || callback.isNativePublisher(packageName)) return false
+        if (settingsProvider().blacklistedPackages.contains(packageName)) return false
         val kernelDoc = PluginDocConverter.toKernel(doc)
         val epochSnapshot: Long
         synchronized(pluginArbitrationLock) {
@@ -336,6 +337,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
         placeholderText: String?,
     ): Boolean {
         if (packageName.isBlank() || callback.isNativePublisher(packageName)) return false
+        if (settingsProvider().blacklistedPackages.contains(packageName)) return false
         synchronized(pluginArbitrationLock) {
             if (activePackage.isNotEmpty() && activePackage != packageName) return false
             val currentOwner = activePluginOwnerId
@@ -383,6 +385,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
 
     fun onPluginSubmittedOffset(packageName: String, pluginId: String, offsetMs: Long) {
         if (packageName.isBlank() || callback.isNativePublisher(packageName)) return
+        if (settingsProvider().blacklistedPackages.contains(packageName)) return
         synchronized(pluginArbitrationLock) {
             if (activePackage != packageName) return
             val owner = activePluginOwnerId
@@ -632,6 +635,7 @@ class UniversalLyricEngine @JvmOverloads constructor(
 
     fun onMediaSnapshot(snapshot: MediaSnapshot) {
         val pkg = snapshot.packageName
+        if (settingsProvider().blacklistedPackages.contains(pkg)) return
         if (callback.isNativePublisher(pkg)) {
             onNativePublisherActive(pkg, snapshot.title.orEmpty(), snapshot.artist.orEmpty())
             return

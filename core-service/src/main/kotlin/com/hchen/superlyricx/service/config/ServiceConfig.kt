@@ -105,7 +105,45 @@ data class EngineSettings(
     val auddApiKey: String = "",
     val offsetCalibrationEnabled: Boolean = true,
     val blacklistedPackages: Set<String> = emptySet(),
-)
+) {
+    fun toJson(logLevelIndex: Int? = null): String = JSONObject().apply {
+        put(SlxPrefs.KEY_PRIVILEGED_CAPTURE, privilegedCaptureEnabled)
+        put(SlxPrefs.KEY_HOOK_CAPTURE_BYPASS, hookCaptureBypassEnabled)
+        put(SlxPrefs.KEY_RECOGNITION_MODE, recognitionMode.name)
+        put(SlxPrefs.KEY_AUDD_API_KEY, auddApiKey)
+        put(SlxPrefs.KEY_OFFSET_CALIBRATION, offsetCalibrationEnabled)
+        put(SlxPrefs.KEY_BLACKLISTED_PACKAGES, SlxPrefs.encodePackageSet(blacklistedPackages))
+        if (logLevelIndex != null) {
+            put(SlxPrefs.KEY_LOG_LEVEL, logLevelIndex)
+        }
+    }.toString()
+
+    companion object {
+        fun fromJson(raw: String?): Pair<EngineSettings, Int?>? {
+            if (raw.isNullOrBlank()) return null
+            return runCatching {
+                val obj = JSONObject(raw)
+                val mode = runCatching {
+                    RecognitionEngineMode.valueOf(
+                        obj.optString(SlxPrefs.KEY_RECOGNITION_MODE, RecognitionEngineMode.DUAL.name)
+                    )
+                }.getOrDefault(RecognitionEngineMode.DUAL)
+                val settings = EngineSettings(
+                    privilegedCaptureEnabled = obj.optBoolean(SlxPrefs.KEY_PRIVILEGED_CAPTURE, true),
+                    hookCaptureBypassEnabled = obj.optBoolean(SlxPrefs.KEY_HOOK_CAPTURE_BYPASS, true),
+                    recognitionMode = mode,
+                    auddApiKey = obj.optString(SlxPrefs.KEY_AUDD_API_KEY, ""),
+                    offsetCalibrationEnabled = obj.optBoolean(SlxPrefs.KEY_OFFSET_CALIBRATION, true),
+                    blacklistedPackages = SlxPrefs.decodePackageSet(
+                        obj.optString(SlxPrefs.KEY_BLACKLISTED_PACKAGES, "")
+                    ),
+                )
+                val logLevel = if (obj.has(SlxPrefs.KEY_LOG_LEVEL)) obj.optInt(SlxPrefs.KEY_LOG_LEVEL, 0) else null
+                settings to logLevel
+            }.getOrNull()
+        }
+    }
+}
 
 enum class EngineResolutionState {
     IDLE,

@@ -42,5 +42,6 @@ dependencies {
 
     testImplementation(platform(libs.junit.bom))
     testImplementation(libs.junit.jupiter)
+    testImplementation(libs.json)
     testRuntimeOnly(libs.junit.platform.launcher)
 }

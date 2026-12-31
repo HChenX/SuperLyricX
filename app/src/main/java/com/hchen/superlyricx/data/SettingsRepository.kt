@@ -86,11 +86,14 @@ object EngineStatusClient {
         return remoteOk && localOk
     }
 
-    fun notifyConfigReload() {
+    fun notifyConfigReload(configJson: String? = null) {
         val binder = getStatusBinder() ?: return
         val data = Parcel.obtain()
         val reply = Parcel.obtain()
         try {
+            if (configJson != null) {
+                data.writeString(configJson)
+            }
             if (binder.transact(SlxPrefs.TX_RELOAD_CONFIG, data, reply, 0)) {
                 reply.readException()
             }
@@ -162,7 +165,7 @@ object SettingsRepository {
 
     fun saveSettings(context: Context, settings: EngineSettings) {
         fun writeTo(prefs: android.content.SharedPreferences?) {
-            prefs?.edit {
+            prefs?.edit(commit = true) {
                 putBoolean(SlxPrefs.KEY_PRIVILEGED_CAPTURE, settings.privilegedCaptureEnabled)
                 putBoolean(SlxPrefs.KEY_HOOK_CAPTURE_BYPASS, settings.hookCaptureBypassEnabled)
                 putString(SlxPrefs.KEY_RECOGNITION_MODE, settings.recognitionMode.name)
@@ -173,12 +176,12 @@ object SettingsRepository {
         }
         writeTo(PrefsTool.prefs(context, SlxPrefs.PREFS_NAME))
         writeTo(Application.getRemotePreferences())
-        EngineStatusClient.notifyConfigReload()
+        EngineStatusClient.notifyConfigReload(settings.toJson(loadLogLevel(context)))
     }
 
     fun saveLogLevel(context: Context, levelIndex: Int) {
-        PrefsTool.prefs(context, SlxPrefs.PREFS_NAME).edit { putInt(SlxPrefs.KEY_LOG_LEVEL, levelIndex) }
-        Application.getRemotePreferences()?.edit { putInt(SlxPrefs.KEY_LOG_LEVEL, levelIndex) }
-        EngineStatusClient.notifyConfigReload()
+        PrefsTool.prefs(context, SlxPrefs.PREFS_NAME).edit(commit = true) { putInt(SlxPrefs.KEY_LOG_LEVEL, levelIndex) }
+        Application.getRemotePreferences()?.edit(commit = true) { putInt(SlxPrefs.KEY_LOG_LEVEL, levelIndex) }
+        EngineStatusClient.notifyConfigReload(loadSettings(context).toJson(levelIndex))
     }
 }

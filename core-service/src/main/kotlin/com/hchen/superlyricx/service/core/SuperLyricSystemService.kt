@@ -23,7 +23,9 @@ package com.hchen.superlyricx.service.core
 
 import android.app.Notification
 import android.content.Context
+import android.content.SharedPreferences
 import android.content.pm.ApplicationInfo
+import android.os.SystemClock
 import android.util.ArrayMap
 import com.hchen.hooktool.config.HookConfig
 import com.hchen.hooktool.kt.MissingPolicy
@@ -186,13 +188,28 @@ class SuperLyricSystemService(
                     val app = argOrNull<Any>(0) ?: return@after
                     val info = Reflect.getObjectFieldIfExists(app, "info") as? ApplicationInfo ?: return@after
                     val pkg = info.packageName ?: return@after
+                    // Android 12+ passes pid at arg(1) and stores it in ProcessRecord#mPid;
+                    // Android 11 (API 30) passes boolean restarting at arg(1) and stores pid in ProcessRecord#pid.
                     val pid = argOrNull<Number>(1)?.toInt()
                         ?: (Reflect.getObjectFieldIfExists(app, "mPid") as? Number)?.toInt()
+                        ?: (Reflect.getObjectFieldIfExists(app, "pid") as? Number)?.toInt()
                         ?: 0
                     runtime.onProcessDied(pkg, pid)
                 }
             }
         }
+
+        val maxEnqueueParams = runCatching {
+            cl.loadClass("com.android.server.notification.NotificationManagerService")
+                .declaredMethods
+                .filter { m ->
+                    m.name == "enqueueNotificationInternal" &&
+                        m.parameterTypes.isNotEmpty() &&
+                        m.parameterTypes[0] == String::class.java &&
+                        m.parameterTypes.contains(Notification::class.java)
+                }
+                .maxOfOrNull { it.parameterTypes.size }
+        }.getOrNull()
 
         hook("com.android.server.notification.NotificationManagerService", cl) {
             onMissing(MissingPolicy.IGNORE)
@@ -201,7 +218,8 @@ class SuperLyricSystemService(
                 m.name == "enqueueNotificationInternal" &&
                     m.parameterTypes.isNotEmpty() &&
                     m.parameterTypes[0] == String::class.java &&
-                    m.parameterTypes.contains(Notification::class.java)
+                    m.parameterTypes.contains(Notification::class.java) &&
+                    (maxEnqueueParams == null || m.parameterTypes.size == maxEnqueueParams)
             }) {
                 before {
                     val runtime = sRuntime ?: return@before
@@ -250,6 +268,11 @@ class SuperLyricSystemService(
         @Volatile
         private var sCachedSettings: EngineSettings = EngineSettings()
 
+        @Volatile
+        private var sLastDirectPushElapsedMs: Long = 0L
+
+        private var sPrefsChangeListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+
         private val sBindUid = ThreadLocal<Int>()
 
         @Synchronized
@@ -262,39 +285,72 @@ class SuperLyricSystemService(
             if (sRuntime != null) return
             try {
                 reloadSettings()
+                registerRemotePrefsListener()
                 val runtime = LyricRuntime(ams, context)
                 runtime.setSettingsSupplier { sCachedSettings }
                 runtime.reloadPlugins()
                 sRuntime = runtime
                 sLegacyService = SuperLyricService(runtime)
                 sV4Service = SuperLyricV4Service(runtime)
-                sStatusService = SuperLyricXStatusService(runtime, ::reloadSettings)
+                sStatusService = SuperLyricXStatusService(runtime) { configJson ->
+                    reloadSettings(configJson)
+                }
                 SlxLog.i(TAG, "SuperLyricX core runtime and dual Binder facades ready (debug=$sForceDebugLog)")
             } catch (t: Throwable) {
                 SlxLog.e(TAG, "Failed to initialize SuperLyricX core runtime", t)
             }
         }
 
-        @JvmStatic
-        fun reloadSettings() {
+        private fun registerRemotePrefsListener() {
+            if (sPrefsChangeListener != null) return
             try {
                 val prefs = PrefsTool.prefs(SlxPrefs.PREFS_NAME)
-                val modeRaw = prefs.getString(SlxPrefs.KEY_RECOGNITION_MODE, RecognitionEngineMode.DUAL.name)
-                val mode = runCatching {
-                    RecognitionEngineMode.valueOf(modeRaw ?: RecognitionEngineMode.DUAL.name)
-                }.getOrDefault(RecognitionEngineMode.DUAL)
+                val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+                    // Ignore delayed RemotePreferences echoes immediately following an authoritative Binder push.
+                    if (SystemClock.elapsedRealtime() - sLastDirectPushElapsedMs < 2_000L) return@OnSharedPreferenceChangeListener
+                    reloadSettings(null)
+                }
+                prefs.registerOnSharedPreferenceChangeListener(listener)
+                sPrefsChangeListener = listener
+            } catch (t: Throwable) {
+                SlxLog.w(TAG, "Failed to register remote prefs listener", t)
+            }
+        }
+
+        @JvmStatic
+        @Synchronized
+        fun reloadSettings(configJson: String? = null) {
+            try {
+                val parsedPush = EngineSettings.fromJson(configJson)
+                val nextSettings: EngineSettings
+                val logLevelIndex: Int
+                if (parsedPush != null) {
+                    sLastDirectPushElapsedMs = SystemClock.elapsedRealtime()
+                    nextSettings = parsedPush.first
+                    logLevelIndex = parsedPush.second
+                        ?: runCatching { PrefsTool.prefs(SlxPrefs.PREFS_NAME).getInt(SlxPrefs.KEY_LOG_LEVEL, 0) }
+                            .getOrDefault(0)
+                } else {
+                    val prefs = PrefsTool.prefs(SlxPrefs.PREFS_NAME)
+                    val modeRaw = prefs.getString(SlxPrefs.KEY_RECOGNITION_MODE, RecognitionEngineMode.DUAL.name)
+                    val mode = runCatching {
+                        RecognitionEngineMode.valueOf(modeRaw ?: RecognitionEngineMode.DUAL.name)
+                    }.getOrDefault(RecognitionEngineMode.DUAL)
+                    nextSettings = EngineSettings(
+                        privilegedCaptureEnabled = prefs.getBoolean(SlxPrefs.KEY_PRIVILEGED_CAPTURE, true),
+                        hookCaptureBypassEnabled = prefs.getBoolean(SlxPrefs.KEY_HOOK_CAPTURE_BYPASS, true),
+                        recognitionMode = mode,
+                        auddApiKey = prefs.getString(SlxPrefs.KEY_AUDD_API_KEY, "").orEmpty(),
+                        offsetCalibrationEnabled = prefs.getBoolean(SlxPrefs.KEY_OFFSET_CALIBRATION, true),
+                        blacklistedPackages = SlxPrefs.decodePackageSet(
+                            prefs.getString(SlxPrefs.KEY_BLACKLISTED_PACKAGES, "")
+                        ),
+                    )
+                    logLevelIndex = prefs.getInt(SlxPrefs.KEY_LOG_LEVEL, 0)
+                }
                 val previousBlacklist = sCachedSettings.blacklistedPackages
-                val nextBlacklist = SlxPrefs.decodePackageSet(
-                    prefs.getString(SlxPrefs.KEY_BLACKLISTED_PACKAGES, "")
-                )
-                sCachedSettings = EngineSettings(
-                    privilegedCaptureEnabled = prefs.getBoolean(SlxPrefs.KEY_PRIVILEGED_CAPTURE, true),
-                    hookCaptureBypassEnabled = prefs.getBoolean(SlxPrefs.KEY_HOOK_CAPTURE_BYPASS, true),
-                    recognitionMode = mode,
-                    auddApiKey = prefs.getString(SlxPrefs.KEY_AUDD_API_KEY, "").orEmpty(),
-                    offsetCalibrationEnabled = prefs.getBoolean(SlxPrefs.KEY_OFFSET_CALIBRATION, true),
-                    blacklistedPackages = nextBlacklist,
-                )
+                val nextBlacklist = nextSettings.blacklistedPackages
+                sCachedSettings = nextSettings
                 val addedBlacklist = nextBlacklist - previousBlacklist
                 val removedBlacklist = previousBlacklist - nextBlacklist
                 if (addedBlacklist.isNotEmpty()) {
@@ -306,17 +362,12 @@ class SuperLyricSystemService(
                 val level = if (sForceDebugLog) {
                     HookConfig.LOG_D
                 } else {
-                    when (prefs.getInt(SlxPrefs.KEY_LOG_LEVEL, 0)) {
-                        1 -> HookConfig.LOG_W
-                        2 -> HookConfig.LOG_E
-                        3 -> HookConfig.LOG_D
-                        else -> HookConfig.LOG_I
-                    }
+                    SlxPrefs.mapLogLevel(logLevelIndex)
                 }
                 HookConfig.setLogLevel(level)
                 SlxLog.d(
                     TAG,
-                    "Reloaded settings: privCap=${sCachedSettings.privilegedCaptureEnabled}" +
+                    "Reloaded settings (push=${parsedPush != null}): privCap=${sCachedSettings.privilegedCaptureEnabled}" +
                         " hookBypass=${sCachedSettings.hookCaptureBypassEnabled}" +
                         " mode=${sCachedSettings.recognitionMode}" +
                         " offsetCal=${sCachedSettings.offsetCalibrationEnabled}" +
