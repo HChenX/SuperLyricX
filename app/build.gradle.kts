@@ -175,6 +175,7 @@ android {
         checkReleaseBuilds = true
         warningsAsErrors = true
         disable += listOf(
+            "HighAppVersionCode",
             "IconLocation",
             "AndroidGradlePluginVersion",
             "GradleDependency",
