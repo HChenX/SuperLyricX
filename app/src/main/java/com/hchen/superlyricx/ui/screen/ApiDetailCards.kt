@@ -48,6 +48,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.hchen.superlyricapi.SuperLyric
 import com.hchen.superlyricapi.model.Line
 import com.hchen.superlyricx.R
@@ -141,15 +144,20 @@ internal fun ApiMonitorSummaryCard(
     state: ApiReceiverState,
     backdrop: LayerBackdrop?,
     cardBlend: List<BlendColorEntry>,
+    isActive: Boolean = true,
 ) {
-    val serviceInfo by produceState(initialValue = false to 0) {
-        while (true) {
-            value = withContext(Dispatchers.IO) {
-                val avail = SuperLyric.isAvailable()
-                val version = if (avail) SuperLyric.serverApiVersion() else 0
-                avail to version
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val serviceInfo by produceState(initialValue = false to 0, key1 = isActive, key2 = lifecycleOwner) {
+        if (!isActive) return@produceState
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                value = withContext(Dispatchers.IO) {
+                    val avail = SuperLyric.isAvailable()
+                    val version = if (avail) SuperLyric.serverApiVersion() else 0
+                    avail to version
+                }
+                delay(5_000L)
             }
-            delay(5_000L)
         }
     }
     val (available, apiVersion) = serviceInfo

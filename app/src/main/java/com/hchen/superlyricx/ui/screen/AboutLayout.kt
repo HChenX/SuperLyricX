@@ -105,7 +105,7 @@ fun AboutLayout(
     val scrollBehavior = MiuixScrollBehavior()
     val lazyListState = rememberLazyListState()
 
-    val scrollProgress by remember {
+    val scrollProgressState = remember {
         derivedStateOf {
             if (lazyListState.firstVisibleItemIndex > 0) 1f
             else {
@@ -118,7 +118,7 @@ fun AboutLayout(
     }
 
     val isInDark = isSystemInDarkTheme()
-    val cardBlend = cardBlendColors(isInDark)
+    val cardBlend = remember(isInDark) { cardBlendColors(isInDark) }
     val logoBlend = remember(isInDark) {
         if (isInDark) {
             listOf(
@@ -148,17 +148,13 @@ fun AboutLayout(
         )
     } else Modifier
 
-    val collapsed by remember { derivedStateOf { scrollProgress >= 0.99f } }
-    val blurActive by remember(barBackdrop) { derivedStateOf { barBackdrop != null && scrollProgress >= 0.99f } }
+    val collapsed by remember { derivedStateOf { scrollProgressState.value >= 0.99f } }
+    val blurActive by remember(barBackdrop) { derivedStateOf { barBackdrop != null && scrollProgressState.value >= 0.99f } }
     val density = LocalDensity.current
     val viewportHeightDp by remember {
         derivedStateOf { with(density) { lazyListState.layoutInfo.viewportSize.height.toDp() } }
     }
     var logoHeightDp by remember { mutableStateOf(260.dp) }
-
-    val versionProgress = ((scrollProgress - 0.05f) / 0.15f).coerceIn(0f, 1f)
-    val nameProgress = ((scrollProgress - 0.20f) / 0.15f).coerceIn(0f, 1f)
-    val iconProgress = ((scrollProgress - 0.35f) / 0.15f).coerceIn(0f, 1f)
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -172,7 +168,7 @@ fun AboutLayout(
                 backdrop = barBackdrop,
                 scrollBehavior = scrollBehavior,
                 contentModifier = Modifier.wideScreenHorizontalPadding(wideChrome),
-                titleAlpha = { ((scrollProgress - 0.35f) / 0.65f).coerceIn(0f, 1f) * wideChrome.titleAlpha() },
+                titleAlpha = { ((scrollProgressState.value - 0.35f) / 0.65f).coerceIn(0f, 1f) * wideChrome.titleAlpha() },
                 centerObstructionStart = wideChrome.centerObstructionStart(),
                 backgroundAlpha = { if (collapsed) 1f else 0f },
                 defaultWindowInsetsPadding = false,
@@ -186,7 +182,7 @@ fun AboutLayout(
                 isFullSize = false,
                 modifier = Modifier.fillMaxSize(),
                 bgModifier = if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier,
-                alpha = { 1f - scrollProgress },
+                alpha = { 1f - scrollProgressState.value },
             ) {
                 Column(
                     modifier = Modifier
@@ -200,6 +196,7 @@ fun AboutLayout(
                         modifier = Modifier
                             .size(132.dp)
                             .graphicsLayer {
+                                val iconProgress = ((scrollProgressState.value - 0.35f) / 0.15f).coerceIn(0f, 1f)
                                 alpha = 1f - iconProgress
                                 scaleX = 1f - iconProgress * 0.05f
                                 scaleY = 1f - iconProgress * 0.05f
@@ -213,6 +210,7 @@ fun AboutLayout(
                         modifier = Modifier
                             .padding(top = 12.dp, bottom = 5.dp)
                             .graphicsLayer {
+                                val nameProgress = ((scrollProgressState.value - 0.20f) / 0.15f).coerceIn(0f, 1f)
                                 alpha = 1f - nameProgress
                                 scaleX = 1f - nameProgress * 0.05f
                                 scaleY = 1f - nameProgress * 0.05f
@@ -238,6 +236,7 @@ fun AboutLayout(
                         modifier = Modifier
                             .fillMaxWidth()
                             .graphicsLayer {
+                                val versionProgress = ((scrollProgressState.value - 0.05f) / 0.15f).coerceIn(0f, 1f)
                                 alpha = 1f - versionProgress
                                 scaleX = 1f - versionProgress * 0.05f
                                 scaleY = 1f - versionProgress * 0.05f

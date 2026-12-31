@@ -51,7 +51,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
@@ -210,7 +211,7 @@ fun ApiLayout(
 
     val scrollBehavior = MiuixScrollBehavior()
     val lazyListState = rememberLazyListState()
-    val scrollProgress by remember {
+    val scrollProgressState = remember {
         derivedStateOf {
             if (lazyListState.firstVisibleItemIndex > 0) 1f
             else {
@@ -225,10 +226,12 @@ fun ApiLayout(
     val backdrop = rememberBlurBackdrop()
     val barBackdrop = rememberBlurBackdrop()
     val menuBackdrop = rememberBlurBackdrop()
-    val collapsed by remember { derivedStateOf { scrollProgress >= 0.85f } }
-    val blurActive by remember(barBackdrop) { derivedStateOf { barBackdrop != null && scrollProgress >= 0.85f } }
+    val collapsed by remember { derivedStateOf { scrollProgressState.value >= 0.85f } }
+    val blurActive by remember(barBackdrop) { derivedStateOf { barBackdrop != null && scrollProgressState.value >= 0.85f } }
     val isDark = isSystemInDarkTheme()
-    val cardBlend = cardBlendColors(isDark)
+    val cardBlend = remember(isDark) { cardBlendColors(isDark) }
+    val panelSurfaceColor = colorScheme.surface
+    val panelShape = remember { RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp) }
     val density = LocalDensity.current
     val viewportHeightDp by remember {
         derivedStateOf { with(density) { lazyListState.layoutInfo.viewportSize.height.toDp() } }
@@ -237,12 +240,12 @@ fun ApiLayout(
     val currentIndex = state.index
 
     Box(modifier = modifier.fillMaxSize()) {
-        // Record menuBackdrop ONLY around the page + top bar (strictly excluding GlassIconDropdownMenu)
-        // so the glass dropdown samples the live page without self-sampling into transparency.
+        // Record menuBackdrop ONLY while the debug dropdown is open so normal scrolling and
+        // shader rendering don't pay for an extra full-screen RenderEffect pass.
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (menuBackdrop != null) Modifier.layerBackdrop(menuBackdrop) else Modifier)
+                .then(if (menuBackdrop != null && showDebugMenu) Modifier.layerBackdrop(menuBackdrop) else Modifier)
         ) {
             Scaffold(
                 modifier = Modifier.fillMaxSize(),
@@ -256,7 +259,7 @@ fun ApiLayout(
                         backdrop = barBackdrop,
                         scrollBehavior = scrollBehavior,
                         contentModifier = Modifier.wideScreenHorizontalPadding(wideChrome),
-                        titleAlpha = { ((scrollProgress - 0.35f) / 0.5f).coerceIn(0f, 1f) * wideChrome.titleAlpha() },
+                        titleAlpha = { ((scrollProgressState.value - 0.35f) / 0.5f).coerceIn(0f, 1f) * wideChrome.titleAlpha() },
                         centerObstructionStart = wideChrome.centerObstructionStart(),
                         backgroundAlpha = { if (collapsed) 1f else 0f },
                         defaultWindowInsetsPadding = false,
@@ -283,7 +286,8 @@ fun ApiLayout(
                         (total - topBarPadding - 110.dp).coerceAtLeast(100.dp)
                     }
                 }
-                val isPanelCollapsed by remember { derivedStateOf { scrollProgress <= 0.01f } }
+                val isPanelCollapsed by remember { derivedStateOf { scrollProgressState.value <= 0.01f } }
+                val hasPanelBg by remember { derivedStateOf { scrollProgressState.value > 0.04f } }
 
                 Box(modifier = if (barBackdrop != null) Modifier.layerBackdrop(barBackdrop) else Modifier) {
                     BgEffectBackground(
@@ -293,9 +297,8 @@ fun ApiLayout(
                         isFullSize = false,
                         modifier = Modifier.fillMaxSize(),
                         bgModifier = if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier,
-                        alpha = { 1f - scrollProgress },
+                        alpha = { 1f - scrollProgressState.value },
                     ) {
-                        val lyricAlpha = (1f - scrollProgress * 1.8f).coerceIn(0f, 1f)
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -305,9 +308,10 @@ fun ApiLayout(
                                 .padding(horizontal = 24.dp)
                                 .zIndex(if (isPanelCollapsed) 1f else 0f)
                                 .graphicsLayer {
-                                    alpha = lyricAlpha
-                                    scaleX = 1f - (scrollProgress * 0.05f)
-                                    scaleY = 1f - (scrollProgress * 0.05f)
+                                    val p = scrollProgressState.value
+                                    alpha = (1f - p * 1.8f).coerceIn(0f, 1f)
+                                    scaleX = 1f - (p * 0.05f)
+                                    scaleY = 1f - (p * 0.05f)
                                 }
                         ) {
                             ApiLyricPlayerView(
@@ -332,16 +336,20 @@ fun ApiLayout(
                                 Spacer(Modifier.fillMaxWidth().height(spacerHeightDp))
                             }
                             item(key = "panelContent") {
-                                val panelBgAlpha = ((scrollProgress - 0.04f) / 0.20f).coerceIn(0f, 1f)
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .heightIn(min = viewportHeightDp - topBarPadding)
-                                        .background(
-                                            if (panelBgAlpha > 0f) colorScheme.surface.copy(alpha = panelBgAlpha * 0.95f) else Color.Transparent,
-                                            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-                                        )
-                                        .padding(top = if (panelBgAlpha > 0f) 4.dp else 0.dp)
+                                        .drawBehind {
+                                            val a = ((scrollProgressState.value - 0.04f) / 0.20f).coerceIn(0f, 1f)
+                                            if (a > 0f) {
+                                                drawOutline(
+                                                    outline = panelShape.createOutline(size, layoutDirection, this),
+                                                    color = panelSurfaceColor.copy(alpha = a * 0.95f),
+                                                )
+                                            }
+                                        }
+                                        .padding(top = if (hasPanelBg) 4.dp else 0.dp)
                                 ) {
                                     Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                                         Spacer(Modifier.height(10.dp))
@@ -366,7 +374,12 @@ fun ApiLayout(
                                         },
                                     )
                                     Spacer(Modifier.height(12.dp))
-                                    ApiMonitorSummaryCard(state = state, backdrop = backdrop, cardBlend = cardBlend)
+                                    ApiMonitorSummaryCard(
+                                        state = state,
+                                        backdrop = backdrop,
+                                        cardBlend = cardBlend,
+                                        isActive = isApiPageVisible,
+                                    )
                                     Spacer(Modifier.height(12.dp))
                                     ApiMediaMetadataCard(state = state, backdrop = backdrop, cardBlend = cardBlend)
                                     Spacer(Modifier.height(12.dp))

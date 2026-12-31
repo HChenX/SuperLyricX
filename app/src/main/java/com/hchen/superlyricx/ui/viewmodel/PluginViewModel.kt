@@ -102,9 +102,10 @@ data class PluginUiState(
     val pendingConflictEnable: PendingConflictEnablePrompt? = null,
     val selectedKindFilter: PluginKind? = null,
 ) {
-    val updatableStoreById: Map<String, StorePluginItem>
-        get() {
-            if (installed.isEmpty() || storeItems.isEmpty()) return emptyMap()
+    val updatableStoreById: Map<String, StorePluginItem> by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        if (installed.isEmpty() || storeItems.isEmpty()) {
+            emptyMap()
+        } else {
             val installedById = installed.associateBy { it.manifest.id }
             val result = LinkedHashMap<String, StorePluginItem>()
             for (item in storeItems) {
@@ -113,8 +114,9 @@ data class PluginUiState(
                     result[item.id] = item
                 }
             }
-            return result
+            result
         }
+    }
 
     val updatableCount: Int
         get() = updatableStoreById.size
@@ -127,13 +129,7 @@ class PluginViewModel(
     private val pluginRepo = PluginRepository(appContext)
     private val storeRepo = PluginStoreRepository(appContext)
 
-    private val _state = MutableStateFlow(
-        PluginUiState(
-            installed = pluginRepo.listInstalled(),
-            activeScope = pluginRepo.currentLspScope(),
-            storeRegistryUrl = storeRepo.getRegistryUrl(),
-        )
-    )
+    private val _state = MutableStateFlow(PluginUiState())
     val state: StateFlow<PluginUiState> = _state.asStateFlow()
 
     init {
@@ -146,22 +142,31 @@ class PluginViewModel(
             _state.value = _state.value.copy(isRefreshingInstalled = true)
         }
         viewModelScope.launch {
-            val (installed, states, scope) = withContext(Dispatchers.IO) {
+            val loaded = withContext(Dispatchers.IO) {
                 val list = pluginRepo.listInstalled()
                 val runtimeJson = EngineStatusClient.fetchPluginRuntimeStatesJson()
                 val stateMap = PluginRuntimeState.decodeList(runtimeJson).associateBy { it.pluginId }
                 val lspScope = pluginRepo.currentLspScope()
-                Triple(list, stateMap, lspScope)
+                val registryUrl = storeRepo.getRegistryUrl()
+                InstalledSnapshot(list, stateMap, lspScope, registryUrl)
             }
             _state.value = _state.value.copy(
-                installed = installed,
-                runtimeStates = states,
-                activeScope = scope,
-                conflictsByPluginId = computeConflictMap(installed),
+                installed = loaded.installed,
+                runtimeStates = loaded.runtimeStates,
+                activeScope = loaded.activeScope,
+                storeRegistryUrl = loaded.storeRegistryUrl,
+                conflictsByPluginId = computeConflictMap(loaded.installed),
                 isRefreshingInstalled = false,
             )
         }
     }
+
+    private data class InstalledSnapshot(
+        val installed: List<InstalledPluginRecord>,
+        val runtimeStates: Map<String, PluginRuntimeState>,
+        val activeScope: Set<String>,
+        val storeRegistryUrl: String,
+    )
 
     fun refreshStore() {
         if (_state.value.isLoadingStore) return

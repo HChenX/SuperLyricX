@@ -39,6 +39,9 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.hchen.superlyricx.ui.data.UIConstants
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -85,19 +88,22 @@ fun BgEffectBackground(
             BgEffectConfig.get(deviceType, isDarkTheme, isOs3Effect, effectTheme)
         }
         val colorStage = remember { Animatable(0f) }
+        val lifecycleOwner = LocalLifecycleOwner.current
 
-        LaunchedEffect(dynamicBackground, preset) {
+        LaunchedEffect(dynamicBackground, preset, lifecycleOwner) {
             if (!dynamicBackground) return@LaunchedEffect
             val animatesColors = preset.colors1 !== preset.colors2 || preset.colors2 !== preset.colors3
             if (!animatesColors) return@LaunchedEffect
-            var targetStage = floor(colorStage.value) + 1f
-            while (isActive) {
-                delay((preset.colorInterpPeriod * MILLIS_PER_PERIOD_UNIT).toLong())
-                colorStage.animateTo(
-                    targetValue = targetStage,
-                    animationSpec = spring(dampingRatio = 0.9f, stiffness = 35f),
-                )
-                targetStage += 1f
+            lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                var targetStage = floor(colorStage.value) + 1f
+                while (isActive) {
+                    delay((preset.colorInterpPeriod * MILLIS_PER_PERIOD_UNIT).toLong())
+                    colorStage.animateTo(
+                        targetValue = targetStage,
+                        animationSpec = spring(dampingRatio = 0.9f, stiffness = 35f),
+                    )
+                    targetStage += 1f
+                }
             }
         }
 

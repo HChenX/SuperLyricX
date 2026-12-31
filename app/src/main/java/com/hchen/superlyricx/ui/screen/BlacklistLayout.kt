@@ -46,6 +46,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -130,6 +131,9 @@ fun BlacklistLayout(
     val blurActive = backdrop != null
     val scrollBehavior = MiuixScrollBehavior()
     val listState = rememberLazyListState()
+    val isContentScrolled by remember(listState) {
+        derivedStateOf { listState.canScrollBackward }
+    }
     val searchListState = rememberLazyListState()
 
     var showAllApps by remember { mutableStateOf(false) }
@@ -280,7 +284,7 @@ fun BlacklistLayout(
                 topBar = {
                     GlassTopAppBar(
                         title = stringResource(R.string.blacklist_title),
-                        isContentScrolled = listState.canScrollBackward,
+                        isContentScrolled = isContentScrolled,
                         expandable = !isWideScreen,
                         progressiveBlur = blurActive,
                         backdrop = backdrop,

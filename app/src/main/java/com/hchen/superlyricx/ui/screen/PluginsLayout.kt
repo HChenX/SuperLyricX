@@ -24,10 +24,10 @@ package com.hchen.superlyricx.ui.screen
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.graphics.BitmapFactory
+import android.util.LruCache
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloat
@@ -36,11 +36,6 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -210,6 +205,9 @@ fun PluginsLayout(
             if (subPagerState.targetPage == 0) installedListState.canScrollBackward
             else storeListState.canScrollBackward
         }
+    }
+    val isStoreTabVisible by remember(subPagerState) {
+        derivedStateOf { subPagerState.currentPage == 1 || subPagerState.targetPage == 1 }
     }
 
     var searchExpanded by remember { mutableStateOf(false) }
@@ -384,7 +382,7 @@ fun PluginsLayout(
                     .fillMaxSize()
                     .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier),
             ) {
-                if (pageBgBackdrop != null) {
+                if (pageBgBackdrop != null && isStoreTabVisible) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -776,6 +774,25 @@ private fun StorePluginsPage(
     )
     val selectedKindIdx = kindOptions.indexOf(uiState.selectedKindFilter).coerceAtLeast(0)
     val installedMap = remember(uiState.installed) { uiState.installed.associateBy { it.manifest.id } }
+    val filtered = remember(uiState.storeItems, uiState.selectedKindFilter) {
+        val kindFilter = uiState.selectedKindFilter
+        if (kindFilter == null) uiState.storeItems
+        else uiState.storeItems.filter { it.kind == kindFilter }
+    }
+    val (pinnedItems, regularItems) = remember(filtered, uiState.pinnedStoreUpdateIds, installedMap) {
+        val pinnedIds = uiState.pinnedStoreUpdateIds
+        val pinned = ArrayList<StorePluginItem>()
+        val regular = ArrayList<StorePluginItem>(filtered.size)
+        for (item in filtered) {
+            val rec = installedMap[item.id]
+            if (item.id in pinnedIds || (rec != null && item.versionCode > rec.manifest.versionCode)) {
+                pinned.add(item)
+            } else {
+                regular.add(item)
+            }
+        }
+        pinned to regular
+    }
 
     PullToRefresh(
         isRefreshing = uiState.isLoadingStore,
@@ -821,77 +838,77 @@ private fun StorePluginsPage(
                 )
             }
 
-            item(key = "store_animated_body") {
-                AnimatedContent(
-                    targetState = Triple(uiState.selectedKindFilter, uiState.storeItems, uiState.storeError),
-                    transitionSpec = {
-                        (fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 18 })
-                            .togetherWith(fadeOut(tween(150)) + slideOutVertically(tween(150)) { -it / 24 })
-                    },
-                    label = "storeKindListTransition",
-                ) { (kindFilter, itemsList, storeError) ->
-                    val filtered = itemsList.filter { item ->
-                        kindFilter == null || item.kind == kindFilter
+            when {
+                uiState.isLoadingStore && uiState.storeItems.isEmpty() -> {
+                    item(key = "store_loading", contentType = "state_card") {
+                        EmptyStateCard(
+                            title = stringResource(R.string.plugins_loading_store),
+                            summary = stringResource(R.string.plugins_empty_store_summary),
+                        )
                     }
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        when {
-                            uiState.isLoadingStore && itemsList.isEmpty() -> {
-                                EmptyStateCard(
-                                    title = stringResource(R.string.plugins_loading_store),
-                                    summary = stringResource(R.string.plugins_empty_store_summary),
+                }
+                uiState.storeError != null && uiState.storeItems.isEmpty() -> {
+                    item(key = "store_error", contentType = "state_card") {
+                        EmptyStateCard(
+                            title = stringResource(R.string.warn),
+                            summary = stringResource(R.string.plugins_store_error, uiState.storeError),
+                        )
+                    }
+                }
+                filtered.isEmpty() -> {
+                    item(key = "store_empty", contentType = "state_card") {
+                        EmptyStateCard(
+                            title = stringResource(R.string.plugins_empty_store),
+                            summary = stringResource(R.string.plugins_empty_store_summary),
+                        )
+                    }
+                }
+                else -> {
+                    if (pinnedItems.isNotEmpty()) {
+                        item(key = "store_updates_hdr", contentType = "section_header") {
+                            SmallTitle(
+                                text = stringResource(R.string.plugins_store_updates_section, pinnedItems.size),
+                                modifier = Modifier.animateItem(),
+                            )
+                        }
+                        items(
+                            items = pinnedItems,
+                            key = { "store_pinned_${it.id}" },
+                            contentType = { "store_card" },
+                        ) { item ->
+                            StorePluginCard(
+                                item = item,
+                                installedRecord = installedMap[item.id],
+                                installProgress = uiState.installingPlugins[item.id],
+                                viewModel = viewModel,
+                                onInstallClick = { onInstallClick(item) },
+                                onOpenRepo = { onOpenRepo(item.repoUrl) },
+                                modifier = Modifier.animateItem(),
+                            )
+                        }
+                        if (regularItems.isNotEmpty()) {
+                            item(key = "store_all_hdr", contentType = "section_header") {
+                                SmallTitle(
+                                    text = stringResource(R.string.plugins_store_all_section),
+                                    modifier = Modifier.animateItem(),
                                 )
-                            }
-                            storeError != null && itemsList.isEmpty() -> {
-                                EmptyStateCard(
-                                    title = stringResource(R.string.warn),
-                                    summary = stringResource(R.string.plugins_store_error, storeError),
-                                )
-                            }
-                            filtered.isEmpty() -> {
-                                EmptyStateCard(
-                                    title = stringResource(R.string.plugins_empty_store),
-                                    summary = stringResource(R.string.plugins_empty_store_summary),
-                                )
-                            }
-                            else -> {
-                                val pinnedIds = uiState.pinnedStoreUpdateIds
-                                val pinnedItems = filtered.filter { item ->
-                                    val rec = installedMap[item.id]
-                                    item.id in pinnedIds || (rec != null && item.versionCode > rec.manifest.versionCode)
-                                }
-                                val regularItems = filtered.filter { item -> item !in pinnedItems }
-                                if (pinnedItems.isNotEmpty()) {
-                                    SmallTitle(
-                                        text = stringResource(R.string.plugins_store_updates_section, pinnedItems.size),
-                                    )
-                                    for (item in pinnedItems) {
-                                        StorePluginCard(
-                                            item = item,
-                                            installedRecord = installedMap[item.id],
-                                            installProgress = uiState.installingPlugins[item.id],
-                                            viewModel = viewModel,
-                                            onInstallClick = { onInstallClick(item) },
-                                            onOpenRepo = { onOpenRepo(item.repoUrl) },
-                                        )
-                                    }
-                                    if (regularItems.isNotEmpty()) {
-                                        SmallTitle(
-                                            text = stringResource(R.string.plugins_store_all_section),
-                                        )
-                                    }
-                                }
-                                for (item in regularItems) {
-                                    StorePluginCard(
-                                        item = item,
-                                        installedRecord = installedMap[item.id],
-                                        installProgress = uiState.installingPlugins[item.id],
-                                        viewModel = viewModel,
-                                        onInstallClick = { onInstallClick(item) },
-                                        onOpenRepo = { onOpenRepo(item.repoUrl) },
-                                    )
-                                }
                             }
                         }
+                    }
+                    items(
+                        items = regularItems,
+                        key = { "store_regular_${it.id}" },
+                        contentType = { "store_card" },
+                    ) { item ->
+                        StorePluginCard(
+                            item = item,
+                            installedRecord = installedMap[item.id],
+                            installProgress = uiState.installingPlugins[item.id],
+                            viewModel = viewModel,
+                            onInstallClick = { onInstallClick(item) },
+                            onOpenRepo = { onOpenRepo(item.repoUrl) },
+                            modifier = Modifier.animateItem(),
+                        )
                     }
                 }
             }
@@ -995,6 +1012,7 @@ private fun InstalledPluginCard(
                 PluginIconAvatar(
                     name = manifest.name,
                     iconFilePath = record.iconFilePath,
+                    iconCacheVersion = record.sha256,
                     size = 42.dp,
                 )
                 Column(
@@ -1700,6 +1718,7 @@ private fun PluginDetailBottomSheet(
                         PluginIconAvatar(
                             name = manifest.name,
                             iconFilePath = record.iconFilePath,
+                            iconCacheVersion = record.sha256,
                             size = 48.dp,
                         )
                         Column(
@@ -2503,11 +2522,14 @@ private fun EmptyStateCard(title: String, summary: String) {
     }
 }
 
+private val PluginIconCache = LruCache<String, ImageBitmap>(64)
+
 @Composable
 private fun PluginIconAvatar(
     name: String,
     modifier: Modifier = Modifier,
     iconFilePath: String = "",
+    iconCacheVersion: String = "",
     iconBytes: ByteArray? = null,
     remotePluginId: String = "",
     remoteIconUrl: String = "",
@@ -2515,12 +2537,21 @@ private fun PluginIconAvatar(
     viewModel: PluginViewModel? = null,
     size: androidx.compose.ui.unit.Dp = 40.dp,
 ) {
-    var bitmap by remember(iconFilePath, iconBytes, remoteIconUrl, remoteCacheVersion) {
-        mutableStateOf<ImageBitmap?>(null)
+    val cacheKey = remember(iconFilePath, iconCacheVersion, iconBytes, remotePluginId, remoteIconUrl, remoteCacheVersion) {
+        when {
+            iconBytes != null && iconBytes.isNotEmpty() -> "bytes:${iconBytes.contentHashCode()}:${iconBytes.size}"
+            iconFilePath.isNotBlank() -> "file:$iconFilePath:$iconCacheVersion"
+            remoteIconUrl.isNotBlank() -> "remote:$remotePluginId:$remoteCacheVersion:$remoteIconUrl"
+            else -> null
+        }
+    }
+    var bitmap by remember(cacheKey) {
+        mutableStateOf(cacheKey?.let { PluginIconCache.get(it) })
     }
 
-    LaunchedEffect(iconFilePath, iconBytes, remotePluginId, remoteIconUrl, remoteCacheVersion) {
-        bitmap = withContext(Dispatchers.IO) {
+    LaunchedEffect(cacheKey) {
+        if (cacheKey == null || bitmap != null) return@LaunchedEffect
+        val decoded = withContext(Dispatchers.IO) {
             runCatching {
                 when {
                     iconBytes != null && iconBytes.isNotEmpty() ->
@@ -2534,6 +2565,10 @@ private fun PluginIconAvatar(
                     else -> null
                 }
             }.getOrNull()
+        }
+        if (decoded != null) {
+            PluginIconCache.put(cacheKey, decoded)
+            bitmap = decoded
         }
     }
 

@@ -44,6 +44,7 @@ import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,6 +65,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.hchen.superlyricx.R
 import com.hchen.superlyricx.network.recognition.RecognitionEngineMode
 import com.hchen.superlyricx.service.config.EngineLyricSource
@@ -125,15 +129,22 @@ fun HomeLayout(
     val blurActive = backdrop != null
     val scrollBehavior = MiuixScrollBehavior()
     val listState = rememberLazyListState()
+    val isContentScrolled by remember(listState) {
+        derivedStateOf { listState.canScrollBackward }
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     var launcherHidden by remember { mutableStateOf(LauncherIconController.isHidden(context)) }
     var showAuddKeyDialog by remember { mutableStateOf(false) }
     var showClearCacheDialog by remember { mutableStateOf(false) }
 
-    LaunchedEffect(pagerState.currentPage) {
-        while (pagerState.currentPage == UIConstants.HOME_PAGE_INDEX) {
-            viewModel.refreshStatus()
-            delay(2_000L)
+    LaunchedEffect(pagerState.currentPage, lifecycleOwner) {
+        if (pagerState.currentPage != UIConstants.HOME_PAGE_INDEX) return@LaunchedEffect
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                viewModel.refreshStatus()
+                delay(2_000L)
+            }
         }
     }
 
@@ -158,7 +169,7 @@ fun HomeLayout(
         topBar = {
             GlassTopAppBar(
                 title = stringResource(R.string.app_name),
-                isContentScrolled = listState.canScrollBackward,
+                isContentScrolled = isContentScrolled,
                 expandable = !isWideScreen,
                 progressiveBlur = blurActive,
                 backdrop = backdrop,

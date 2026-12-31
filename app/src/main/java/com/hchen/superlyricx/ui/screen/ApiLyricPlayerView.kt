@@ -125,7 +125,6 @@ internal fun ApiLyricPlayerView(
     }
 
     val playPos = remember { mutableLongStateOf(state.position) }
-    val currentPlayPos by playPos
     val playbackSpeed = state.speed.takeIf { it.isFinite() && it > 0f } ?: 0f
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -281,12 +280,17 @@ internal fun ApiLyricPlayerView(
 
                             val words = line.words
                             if (isActive && !words.isNullOrEmpty()) {
-                                val activeWordIndex by remember(words) {
+                                val wordProgress by remember(words) {
                                     derivedStateOf {
                                         val pos = playPos.longValue
-                                        words.indexOfFirst { pos in it.start until it.end }
+                                        val activeIdx = words.indexOfFirst { pos in it.start until it.end }
+                                        val sungFlags = words.mapIndexed { idx, w ->
+                                            if (activeIdx >= 0) idx < activeIdx else pos >= w.end
+                                        }
+                                        activeIdx to sungFlags
                                     }
                                 }
+                                val (activeWordIndex, sungWordFlags) = wordProgress
                                 FlowRow(
                                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                                     verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -294,7 +298,7 @@ internal fun ApiLyricPlayerView(
                                 ) {
                                     words.forEachIndexed { wIdx, word ->
                                         val isSinging = wIdx == activeWordIndex
-                                        val isSung = if (activeWordIndex >= 0) wIdx < activeWordIndex else currentPlayPos >= word.end
+                                        val isSung = sungWordFlags.getOrElse(wIdx) { false }
                                         Text(
                                             text = word.text,
                                             fontSize = 24.sp,
@@ -319,7 +323,7 @@ internal fun ApiLyricPlayerView(
                                     words.forEachIndexed { wIdx, word ->
                                         val wDuration = (word.end - word.start).coerceAtLeast(0L)
                                         val isWordSinging = wIdx == activeWordIndex
-                                        val isWordSung = if (activeWordIndex >= 0) wIdx < activeWordIndex else currentPlayPos >= word.end
+                                        val isWordSung = sungWordFlags.getOrElse(wIdx) { false }
 
                                         val stripBgColor = when {
                                             isWordSinging -> colorScheme.primaryContainer
