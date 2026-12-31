@@ -116,7 +116,7 @@ android {
         applicationId = "com.hchen.superlyricx"
         minSdk = 30
         targetSdk = 37
-        versionCode = 100
+        versionCode = 2027010100
         versionName = "1.0.0"
         buildConfigField("String", "BUILD_HASH", "\"$buildHash\"")
 
