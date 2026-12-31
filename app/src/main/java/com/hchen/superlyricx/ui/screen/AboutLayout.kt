@@ -34,7 +34,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -175,7 +174,9 @@ fun AboutLayout(
             )
         },
     ) { pv ->
-        Box(modifier = if (barBackdrop != null) Modifier.layerBackdrop(barBackdrop) else Modifier) {
+        val cardSurfaceColor = if (backdrop != null) Color.Transparent else MiuixTheme.colorScheme.surfaceContainer
+        val footerHeight = (viewportHeightDp - 560.dp).coerceAtLeast(paddingValues.calculateBottomPadding() + 16.dp)
+        Box(modifier = if (barBackdrop != null && blurActive) Modifier.layerBackdrop(barBackdrop) else Modifier) {
             BgEffectBackground(
                 dynamicBackground = pagerState.currentPage == UIConstants.ABOUT_PAGE_INDEX,
                 isOs3Effect = true,
@@ -257,12 +258,8 @@ fun AboutLayout(
                     item(key = "logoSpacer") {
                         Spacer(Modifier.fillMaxWidth().height(logoHeightDp + if (isWideScreen) 80.dp else 180.dp))
                     }
-                    item(key = "about") {
-                        Column(
-                            modifier = Modifier
-                                .heightIn(min = viewportHeightDp)
-                                .padding(top = pv.calculateTopPadding(), bottom = paddingValues.calculateBottomPadding())
-                        ) {
+                    item(key = "about_intro") {
+                        Column(modifier = Modifier.padding(top = pv.calculateTopPadding())) {
                             SmallTitle(
                                 text = stringResource(R.string.about_intro),
                                 modifier = Modifier.padding(top = 6.dp),
@@ -272,17 +269,17 @@ fun AboutLayout(
                                     .padding(horizontal = 12.dp)
                                     .padding(bottom = 12.dp)
                                     .cardBlur(backdrop = backdrop, cardBlend = cardBlend),
-                                colors = CardDefaults.defaultColors(
-                                    if (backdrop != null) Color.Transparent else MiuixTheme.colorScheme.surfaceContainer,
-                                    Color.Transparent,
-                                ),
+                                colors = CardDefaults.defaultColors(cardSurfaceColor, Color.Transparent),
                             ) {
                                 BasicComponent(
                                     title = stringResource(R.string.app_details),
                                     summary = stringResource(R.string.about_intro_summary),
                                 )
                             }
-
+                        }
+                    }
+                    item(key = "about_developer") {
+                        Column {
                             SmallTitle(
                                 text = stringResource(R.string.developer),
                                 modifier = Modifier.padding(top = 6.dp),
@@ -292,10 +289,7 @@ fun AboutLayout(
                                     .padding(horizontal = 12.dp)
                                     .padding(bottom = 12.dp)
                                     .cardBlur(backdrop = backdrop, cardBlend = cardBlend),
-                                colors = CardDefaults.defaultColors(
-                                    if (backdrop != null) Color.Transparent else MiuixTheme.colorScheme.surfaceContainer,
-                                    Color.Transparent,
-                                ),
+                                colors = CardDefaults.defaultColors(cardSurfaceColor, Color.Transparent),
                             ) {
                                 ArrowPreference(
                                     title = "焕晨",
@@ -332,7 +326,10 @@ fun AboutLayout(
                                     onClick = { Toast.makeText(context, "❤\uFE0F", Toast.LENGTH_SHORT).show() },
                                 )
                             }
-
+                        }
+                    }
+                    item(key = "about_discussion") {
+                        Column {
                             SmallTitle(
                                 text = stringResource(R.string.discussion),
                                 modifier = Modifier.padding(top = 6.dp),
@@ -342,10 +339,7 @@ fun AboutLayout(
                                     .padding(horizontal = 12.dp)
                                     .padding(bottom = 12.dp)
                                     .cardBlur(backdrop = backdrop, cardBlend = cardBlend),
-                                colors = CardDefaults.defaultColors(
-                                    if (backdrop != null) Color.Transparent else MiuixTheme.colorScheme.surfaceContainer,
-                                    Color.Transparent,
-                                ),
+                                colors = CardDefaults.defaultColors(cardSurfaceColor, Color.Transparent),
                             ) {
                                 ArrowPreference(
                                     title = stringResource(R.string.telegram_group),
@@ -356,7 +350,10 @@ fun AboutLayout(
                                     onClick = { openUrl(context, "https://t.me/HChen_Module") },
                                 )
                             }
-
+                        }
+                    }
+                    item(key = "about_others") {
+                        Column {
                             SmallTitle(
                                 text = stringResource(R.string.others),
                                 modifier = Modifier.padding(top = 6.dp),
@@ -366,10 +363,7 @@ fun AboutLayout(
                                     .padding(horizontal = 12.dp)
                                     .padding(bottom = 12.dp)
                                     .cardBlur(backdrop = backdrop, cardBlend = cardBlend),
-                                colors = CardDefaults.defaultColors(
-                                    if (backdrop != null) Color.Transparent else MiuixTheme.colorScheme.surfaceContainer,
-                                    Color.Transparent,
-                                ),
+                                colors = CardDefaults.defaultColors(cardSurfaceColor, Color.Transparent),
                             ) {
                                 ArrowPreference(
                                     title = stringResource(R.string.project_url),
@@ -377,6 +371,9 @@ fun AboutLayout(
                                 )
                             }
                         }
+                    }
+                    item(key = "about_footer") {
+                        Spacer(Modifier.fillMaxWidth().height(footerHeight))
                     }
                 }
             }

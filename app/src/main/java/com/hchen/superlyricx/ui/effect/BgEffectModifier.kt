@@ -42,6 +42,7 @@ internal fun Modifier.bgEffectDraw(
     effectBackground: Boolean,
     isFullSize: Boolean,
     playing: Boolean,
+    pauseAnimation: () -> Boolean,
     colorStage: () -> Float,
     alpha: () -> Float,
 ): Modifier = this then BgEffectElement(
@@ -51,6 +52,7 @@ internal fun Modifier.bgEffectDraw(
     effectBackground = effectBackground,
     isFullSize = isFullSize,
     playing = playing,
+    pauseAnimation = pauseAnimation,
     colorStage = colorStage,
     alpha = alpha,
 )
@@ -63,15 +65,16 @@ private data class BgEffectElement(
     val effectBackground: Boolean,
     val isFullSize: Boolean,
     val playing: Boolean,
+    val pauseAnimation: () -> Boolean,
     val colorStage: () -> Float,
     val alpha: () -> Float,
 ) : ModifierNodeElement<BgEffectNode>() {
     override fun create(): BgEffectNode = BgEffectNode(
-        painter, preset, surface, effectBackground, isFullSize, playing, colorStage, alpha
+        painter, preset, surface, effectBackground, isFullSize, playing, pauseAnimation, colorStage, alpha
     )
 
     override fun update(node: BgEffectNode) {
-        node.update(painter, preset, surface, effectBackground, isFullSize, playing, colorStage, alpha)
+        node.update(painter, preset, surface, effectBackground, isFullSize, playing, pauseAnimation, colorStage, alpha)
     }
 }
 
@@ -83,6 +86,7 @@ private class BgEffectNode(
     private var effectBackground: Boolean,
     private var isFullSize: Boolean,
     private var playing: Boolean,
+    private var pauseAnimation: () -> Boolean,
     private var colorStage: () -> Float,
     private var alpha: () -> Float,
 ) : Modifier.Node(), DrawModifierNode {
@@ -107,6 +111,7 @@ private class BgEffectNode(
         effectBackground: Boolean,
         isFullSize: Boolean,
         playing: Boolean,
+        pauseAnimation: () -> Boolean,
         colorStage: () -> Float,
         alpha: () -> Float,
     ) {
@@ -115,6 +120,7 @@ private class BgEffectNode(
         this.surface = surface
         this.effectBackground = effectBackground
         this.isFullSize = isFullSize
+        this.pauseAnimation = pauseAnimation
         this.colorStage = colorStage
         this.alpha = alpha
 
@@ -134,10 +140,18 @@ private class BgEffectNode(
         startOffset = animTime
         animationJob = coroutineScope.launch {
             val minDeltaNanos = 1_000_000_000L / 60L
-            val origin = withFrameNanos { it }
+            var origin = withFrameNanos { it }
+            var lastFrame = origin
             var lastEmit = origin
             while (isActive) {
                 val now = withFrameNanos { it }
+                if (pauseAnimation()) {
+                    // Keep the full-screen shader layer cached on GPU while the glass rail morphs.
+                    origin += (now - lastFrame)
+                    lastFrame = now
+                    continue
+                }
+                lastFrame = now
                 if (now - lastEmit < minDeltaNanos) continue
                 lastEmit = now
                 animTime = startOffset + (now - origin) / 1_000_000_000f

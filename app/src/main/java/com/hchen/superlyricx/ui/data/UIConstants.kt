@@ -65,6 +65,7 @@ data class WideScreenChrome(
     val searchTopPadding: () -> Dp = { 0.dp },
     val titleAlpha: () -> Float = { 1f },
     val centerObstructionStart: () -> Dp = { Dp.Unspecified },
+    val isRailAnimating: () -> Boolean = { false },
 ) {
     /** Keeps the last in-view clearance while [hidden], avoiding off-screen relayout during rail morphs. */
     fun whenHidden(hidden: () -> Boolean): WideScreenChrome = copy(

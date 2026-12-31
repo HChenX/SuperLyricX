@@ -363,6 +363,10 @@ class MainActivity : ComponentActivity() {
                         Dp.Unspecified
                     }
                 },
+                isRailAnimating = {
+                    val p = railState.progress
+                    p > 0.001f && p < 0.999f
+                },
             )
         }
 

@@ -32,7 +32,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -289,7 +288,7 @@ fun ApiLayout(
                 val isPanelCollapsed by remember { derivedStateOf { scrollProgressState.value <= 0.01f } }
                 val hasPanelBg by remember { derivedStateOf { scrollProgressState.value > 0.04f } }
 
-                Box(modifier = if (barBackdrop != null) Modifier.layerBackdrop(barBackdrop) else Modifier) {
+                Box(modifier = if (barBackdrop != null && blurActive) Modifier.layerBackdrop(barBackdrop) else Modifier) {
                     BgEffectBackground(
                         dynamicBackground = isApiPageVisible,
                         isOs3Effect = true,
@@ -323,6 +322,16 @@ fun ApiLayout(
                             )
                         }
 
+                        val panelSectionBgModifier = Modifier
+                            .fillMaxWidth()
+                            .drawBehind {
+                                val a = ((scrollProgressState.value - 0.04f) / 0.20f).coerceIn(0f, 1f)
+                                if (a > 0f) {
+                                    drawRect(color = panelSurfaceColor.copy(alpha = a * 0.95f))
+                                }
+                            }
+                        val minFooterHeight = (viewportHeightDp - topBarPadding - 420.dp).coerceAtLeast(24.dp)
+
                         LazyColumn(
                             state = lazyListState,
                             contentPadding = wideChrome.contentPaddingValues(
@@ -335,11 +344,10 @@ fun ApiLayout(
                             item(key = "panelSpacer") {
                                 Spacer(Modifier.fillMaxWidth().height(spacerHeightDp))
                             }
-                            item(key = "panelContent") {
+                            item(key = "panelPeek") {
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .heightIn(min = viewportHeightDp - topBarPadding)
                                         .drawBehind {
                                             val a = ((scrollProgressState.value - 0.04f) / 0.20f).coerceIn(0f, 1f)
                                             if (a > 0f) {
@@ -373,22 +381,37 @@ fun ApiLayout(
                                             }
                                         },
                                     )
-                                    Spacer(Modifier.height(12.dp))
+                                }
+                            }
+                            item(key = "panelMonitor") {
+                                Box(modifier = panelSectionBgModifier.padding(top = 12.dp)) {
                                     ApiMonitorSummaryCard(
                                         state = state,
                                         backdrop = backdrop,
                                         cardBlend = cardBlend,
                                         isActive = isApiPageVisible,
                                     )
-                                    Spacer(Modifier.height(12.dp))
+                                }
+                            }
+                            item(key = "panelMetadata") {
+                                Box(modifier = panelSectionBgModifier.padding(top = 12.dp)) {
                                     ApiMediaMetadataCard(state = state, backdrop = backdrop, cardBlend = cardBlend)
-                                    Spacer(Modifier.height(12.dp))
+                                }
+                            }
+                            item(key = "panelCurrentLine") {
+                                Box(modifier = panelSectionBgModifier.padding(top = 12.dp)) {
                                     ApiCurrentLineCard(state = state, backdrop = backdrop, cardBlend = cardBlend)
-                                    if (!allLyrics.isNullOrEmpty()) {
-                                        Spacer(Modifier.height(12.dp))
+                                }
+                            }
+                            if (!allLyrics.isNullOrEmpty()) {
+                                item(key = "panelAllLyrics") {
+                                    Box(modifier = panelSectionBgModifier.padding(top = 12.dp)) {
                                         ApiAllLyricsOverviewCard(allLyrics = allLyrics, currentIndex = currentIndex, backdrop = backdrop, cardBlend = cardBlend)
                                     }
                                 }
+                            }
+                            item(key = "panelFooter") {
+                                Spacer(modifier = panelSectionBgModifier.height(minFooterHeight))
                             }
                         }
                     }

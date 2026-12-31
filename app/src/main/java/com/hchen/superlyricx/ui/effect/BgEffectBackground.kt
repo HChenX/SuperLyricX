@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.hchen.superlyricx.ui.data.LocalWideScreenChrome
 import com.hchen.superlyricx.ui.data.UIConstants
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -89,6 +90,7 @@ fun BgEffectBackground(
         }
         val colorStage = remember { Animatable(0f) }
         val lifecycleOwner = LocalLifecycleOwner.current
+        val wideChrome = LocalWideScreenChrome.current
 
         LaunchedEffect(dynamicBackground, preset, lifecycleOwner) {
             if (!dynamicBackground) return@LaunchedEffect
@@ -118,6 +120,7 @@ fun BgEffectBackground(
                     effectBackground = effectBackground,
                     isFullSize = isFullSize,
                     playing = dynamicBackground,
+                    pauseAnimation = wideChrome.isRailAnimating,
                     colorStage = { colorStage.value },
                     alpha = alpha,
                 ),
