@@ -74,6 +74,7 @@ import com.hchen.superlyricx.service.config.OffsetCalibrationState
 import com.hchen.superlyricx.ui.data.LocalGlassBackdrop
 import com.hchen.superlyricx.ui.data.LocalPagerState
 import com.hchen.superlyricx.ui.data.LocalViewModel
+import com.hchen.superlyricx.ui.data.LocalWideScreenChrome
 import com.hchen.superlyricx.ui.data.UIConstants
 import com.hchen.superlyricx.ui.effect.rememberBlurBackdrop
 import com.hchen.superlyricx.ui.navigation.AppRoute
@@ -111,6 +112,7 @@ fun HomeLayout(
     val viewModel = LocalViewModel.current
     val pagerState = LocalPagerState.current
     val navigator = LocalNavigator.current
+    val wideChrome = LocalWideScreenChrome.current
 
     val settings by viewModel.settings.collectAsState()
     val logLevel by viewModel.logLevel.collectAsState()
@@ -160,6 +162,12 @@ fun HomeLayout(
                 backdrop = backdrop,
                 scrollBehavior = scrollBehavior,
                 defaultWindowInsetsPadding = false,
+                contentModifier = Modifier.padding(
+                    start = wideChrome.contentStartPadding(),
+                    end = wideChrome.contentEndPadding(),
+                ),
+                titleAlpha = wideChrome.titleAlpha,
+                centerObstructionStart = wideChrome.centerObstructionStart(),
             )
         },
     ) { pv ->
@@ -174,6 +182,8 @@ fun HomeLayout(
                     )
                     .nestedScroll(scrollBehavior.nestedScrollConnection),
                 contentPadding = PaddingValues(
+                    start = wideChrome.contentStartPadding(),
+                    end = wideChrome.contentEndPadding(),
                     top = pv.calculateTopPadding(),
                     bottom = paddingValues.calculateBottomPadding() + 12.dp,
                 ),

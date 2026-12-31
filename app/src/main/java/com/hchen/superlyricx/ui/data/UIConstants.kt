@@ -22,7 +22,9 @@
 package com.hchen.superlyricx.ui.data
 
 import androidx.compose.foundation.pager.PagerState
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.hchen.superlyricx.ui.viewmodel.MainViewModel
 import com.hchen.superlyricx.ui.viewmodel.PluginViewModel
@@ -46,8 +48,18 @@ object UIConstants {
     }
 }
 
+@Stable
+data class WideScreenChrome(
+    val contentStartPadding: () -> Dp = { 0.dp },
+    val contentEndPadding: () -> Dp = { 0.dp },
+    val searchTopPadding: () -> Dp = { 0.dp },
+    val titleAlpha: () -> Float = { 1f },
+    val centerObstructionStart: () -> Dp = { Dp.Unspecified },
+)
+
 val LocalViewModel = compositionLocalOf<MainViewModel> { error("MainViewModel not provided") }
 val LocalPluginViewModel = compositionLocalOf<PluginViewModel> { error("PluginViewModel not provided") }
 val LocalPagerState = compositionLocalOf<PagerState> { error("PagerState not provided") }
 val LocalHandlePagerChange = compositionLocalOf<(Boolean, Int) -> Unit> { error("PagerChange handler not provided") }
 val LocalGlassBackdrop = compositionLocalOf<Backdrop?> { null }
+val LocalWideScreenChrome = compositionLocalOf { WideScreenChrome() }

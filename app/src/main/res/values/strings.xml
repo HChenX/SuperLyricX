@@ -14,7 +14,7 @@
 
     <!-- Log Level -->
     <string name="log_level">Log Level</string>
-    <string name="log_level_summary">Control diagnostic log verbosity; switch to Debug when troubleshooting</string>
+    <string name="log_level_summary">Adjust log verbosity (use Debug for troubleshooting)</string>
     <string name="log_I">Info</string>
     <string name="log_W">Warn</string>
     <string name="log_E">Error</string>
@@ -75,25 +75,25 @@
     <!-- Engine Settings -->
     <string name="settings_capture_section">Audio &amp; Recognition</string>
     <string name="setting_privileged_capture">Privileged Capture</string>
-    <string name="setting_privileged_capture_summary">Capture playback audio on demand for audio recognition and timeline calibration</string>
+    <string name="setting_privileged_capture_summary">Capture playback audio on demand for recognition and calibration</string>
     <string name="setting_hook_capture_bypass">Bypass Capture Restriction</string>
-    <string name="setting_hook_capture_bypass_summary">Lift global audio capture restrictions so protected music apps still support recognition and calibration</string>
+    <string name="setting_hook_capture_bypass_summary">Lift global capture restrictions for protected music apps</string>
     <string name="setting_recognition_engine">Audio Recognition</string>
-    <string name="setting_recognition_engine_summary">Identify tracks from playback audio when metadata is missing or overwritten by Bluetooth lyrics</string>
+    <string name="setting_recognition_engine_summary">Identify tracks when metadata fails</string>
     <string name="recognition_mode_dual">Dual (AFP + Shazam)</string>
     <string name="recognition_mode_shazam">Shazam</string>
     <string name="recognition_mode_afp">NetEase AFP</string>
     <string name="recognition_mode_off">Off</string>
     <string name="setting_audd_key">AudD API Key</string>
-    <string name="setting_audd_key_set">Configured · Active fallback recognition engine</string>
-    <string name="setting_audd_key_unset">Not set · Optional third-tier recognition fallback</string>
-    <string name="setting_audd_key_hint">Enter an AudD API token as an optional fallback when built-in dual recognition misses</string>
+    <string name="setting_audd_key_set">Configured · Fallback active</string>
+    <string name="setting_audd_key_unset">Not set · Optional fallback</string>
+    <string name="setting_audd_key_hint">Enter an AudD API token as a fallback recognition source</string>
     <string name="setting_offset_calibration">Offset Calibration</string>
-    <string name="setting_offset_calibration_summary">Automatically align lyric timing to compensate for lead or lag across audio versions</string>
+    <string name="setting_offset_calibration_summary">Auto-align lyric timing with playback audio</string>
     <string name="nav_back">Back</string>
     <string name="blacklist_title">App Blacklist</string>
-    <string name="blacklist_entry_summary_empty">No apps excluded · Exclude video or non-music apps to avoid unintended recognition</string>
-    <string name="blacklist_entry_summary_count">Excluded: %1$d · Bypass lyric lookup and audio recognition</string>
+    <string name="blacklist_entry_summary_empty">No apps excluded · Skip video apps</string>
+    <string name="blacklist_entry_summary_count">Excluded: %1$d · Skip lookup &amp; recognition</string>
     <string name="blacklist_search">Search apps</string>
     <string name="blacklist_search_hint">Search app name or package…</string>
     <string name="blacklist_search_empty">No matching apps</string>
@@ -113,7 +113,7 @@
     <!-- General Settings -->
     <string name="settings_general_section">General</string>
     <string name="clear_cache">Clear Cache</string>
-    <string name="clear_cache_summary">Remove cached lyrics, track index, calibrated offsets, and plugin caches</string>
+    <string name="clear_cache_summary">Clear cached lyrics, offsets, and plugin caches</string>
     <string name="clear_cache_confirm_title">Clear Cache</string>
     <string name="clear_cache_confirm_body">Clear all cached lyrics, calibrated offsets, and plugin caches? Tracks will be fetched and calibrated again on next playback.</string>
     <string name="clear_cache_confirm_action">Clear</string>
@@ -183,7 +183,7 @@
 
     <!-- About -->
     <string name="about_intro">Overview</string>
-    <string name="about_intro_summary">A universal system-level lyrics engine delivering real-time word-by-word lyrics across music players via multi-source matching, audio recognition, and automatic timeline calibration, with full SuperLyric API compatibility. Extensible via an independent plugin ecosystem for custom sources and local cache hooks.</string>
+    <string name="about_intro_summary">Multi-source lyrics, audio recognition, and offset calibration with full SuperLyric API support, plus plugins for custom sources and local caches.</string>
     <string name="developer">Developer</string>
     <string name="discussion">Discussion</string>
     <string name="telegram_group">Telegram Group</string>

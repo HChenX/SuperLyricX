@@ -27,19 +27,22 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
@@ -47,7 +50,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -56,11 +58,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.hchen.superlyricapi.SuperLyric
@@ -70,7 +71,9 @@ import com.hchen.superlyricx.ui.data.LocalHandlePagerChange
 import com.hchen.superlyricx.ui.data.LocalPagerState
 import com.hchen.superlyricx.ui.data.LocalPluginViewModel
 import com.hchen.superlyricx.ui.data.LocalViewModel
+import com.hchen.superlyricx.ui.data.LocalWideScreenChrome
 import com.hchen.superlyricx.ui.data.UIConstants
+import com.hchen.superlyricx.ui.data.WideScreenChrome
 import com.hchen.superlyricx.ui.effect.rememberBlurBackdrop
 import com.hchen.superlyricx.ui.navigation.AppRoute
 import com.hchen.superlyricx.ui.navigation.LocalNavigator
@@ -88,12 +91,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Badge
-import top.yukonga.miuix.kmp.basic.BasicComponent
-import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.VerticalDivider
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassDialog
@@ -101,10 +100,12 @@ import top.yukonga.miuix.kmp.glass.GlassDialogButton
 import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.glass.GlassNavigationBar
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
-import top.yukonga.miuix.kmp.glass.GlassTopAppBar
+import top.yukonga.miuix.kmp.glass.GlassNavigationRail
+import top.yukonga.miuix.kmp.glass.GlassNavigationRailDefaults
+import top.yukonga.miuix.kmp.glass.rememberGlassNavigationRailState
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Home
 import top.yukonga.miuix.kmp.icon.symbol.GridView
+import top.yukonga.miuix.kmp.icon.symbol.Home
 import top.yukonga.miuix.kmp.icon.symbol.Info
 import top.yukonga.miuix.kmp.icon.symbol.Music
 import top.yukonga.miuix.kmp.nav.core.NavCornerClipMode
@@ -119,8 +120,6 @@ import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
 import top.yukonga.miuix.kmp.theme.ThemeController
-import top.yukonga.miuix.kmp.utils.overScrollVertical
-import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
 class MainActivity : ComponentActivity() {
 
@@ -289,113 +288,101 @@ class MainActivity : ComponentActivity() {
         onDismissUnavailable: () -> Unit,
         modifier: Modifier = Modifier,
     ) {
-        val windowWidth = LocalWindowInfo.current.containerSize.width
-        var weight by remember(windowWidth) { mutableFloatStateOf(0.25f) }
-        val dragState = rememberDraggableState { delta ->
-            if (windowWidth > 0) {
-                weight = (weight + delta / windowWidth).coerceIn(0.25f, 0.3f)
-            }
-        }
-        val scrollBehavior = MiuixScrollBehavior()
-        val sidebarListState = rememberLazyListState()
         val pagerState = LocalPagerState.current
         val handlePagerChange = LocalHandlePagerChange.current
         val pluginUiState by LocalPluginViewModel.current.state.collectAsState()
         val updatableCount = pluginUiState.updatableCount
         val backdrop = rememberBlurBackdrop()
-        val sidebarBackdrop = rememberBlurBackdrop()
+        val blurActive = backdrop != null
+        val railState = rememberGlassNavigationRailState(initialExpanded = false)
+        val layoutDirection = LocalLayoutDirection.current
+        val safeHorizontalPadding = WindowInsets.displayCutout
+            .union(WindowInsets.navigationBars)
+            .asPaddingValues()
+        val safeStart = safeHorizontalPadding.calculateStartPadding(layoutDirection)
+        val safeEnd = safeHorizontalPadding.calculateEndPadding(layoutDirection)
+        val safeTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        val labels = navigationItems.map { stringResource(it.labelRes) }
+        val glassItems = remember(labels, updatableCount) {
+            navigationItems.mapIndexed { idx, item ->
+                val countBadge: (@Composable () -> Unit)? = if (item.index == 1 && updatableCount > 0) {
+                    {
+                        Badge {
+                            Text(if (updatableCount > 99) "99+" else updatableCount.toString())
+                        }
+                    }
+                } else {
+                    null
+                }
+                GlassNavigationItem(
+                    icon = item.icon,
+                    label = labels[idx],
+                    badge = countBadge,
+                )
+            }
+        }
+        val wideChrome = remember(railState, safeStart, safeEnd, safeTop) {
+            val railTopExtra = (GlassNavigationRailDefaults.MinTopInset - safeTop).coerceAtLeast(0.dp)
+            val capsuleClearance = railTopExtra +
+                GlassNavigationRailDefaults.CollapsedTop +
+                GlassNavigationRailDefaults.CollapsedHeight +
+                4.dp
+            WideScreenChrome(
+                contentStartPadding = {
+                    safeStart + (GlassNavigationRailDefaults.Margin + GlassNavigationRailDefaults.ExpandedWidth) * railState.progress
+                },
+                contentEndPadding = { safeEnd },
+                searchTopPadding = { capsuleClearance * (1f - railState.progress) },
+                titleAlpha = { railState.progress },
+                centerObstructionStart = {
+                    if (!railState.expanded && railState.collapsedWidth > 0.dp) {
+                        railState.collapsedStart
+                    } else {
+                        Dp.Unspecified
+                    }
+                },
+            )
+        }
 
-        Scaffold(modifier = modifier.fillMaxSize()) {
-            CompositionLocalProvider(LocalGlassBackdrop provides backdrop) {
-                Row(
+        Scaffold(modifier = modifier.fillMaxSize(), popupHost = {}) { innerPadding ->
+            CompositionLocalProvider(
+                LocalGlassBackdrop provides backdrop,
+                LocalWideScreenChrome provides wideChrome,
+            ) {
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
-                        .background(colorScheme.surface)
+                        .background(colorScheme.surface),
                 ) {
-                    Box(modifier = Modifier.weight(weight = weight)) {
-                        Scaffold(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(start = 18.dp, end = 12.dp),
-                            topBar = {
-                                GlassTopAppBar(
-                                    title = stringResource(R.string.app_name),
-                                    isContentScrolled = sidebarListState.canScrollBackward,
-                                    expandable = false,
-                                    progressiveBlur = sidebarBackdrop != null,
-                                    backdrop = sidebarBackdrop,
-                                    scrollBehavior = scrollBehavior,
-                                )
-                            },
-                            popupHost = {},
-                        ) { paddingValues ->
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .then(if (sidebarBackdrop != null) Modifier.layerBackdrop(sidebarBackdrop) else Modifier),
-                            ) {
-                                LazyColumn(
-                                    state = sidebarListState,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .overScrollVertical(
-                                            onOffsetChanged = { scrollBehavior.state.overscrollOffset = it },
-                                        )
-                                        .scrollEndHaptic()
-                                        .nestedScroll(scrollBehavior.nestedScrollConnection),
-                                    contentPadding = PaddingValues(
-                                        top = paddingValues.calculateTopPadding(),
-                                        bottom = paddingValues.calculateBottomPadding() + 12.dp,
-                                    ),
-                                    overscrollEffect = null,
-                                ) {
-                                    item {
-                                        Card(modifier = Modifier.padding(top = 12.dp)) {
-                                            navigationItems.forEach { item ->
-                                                BasicComponent(
-                                                    title = stringResource(item.labelRes),
-                                                    onClick = { handlePagerChange(true, item.index) },
-                                                    holdDownState = pagerState.currentPage == item.index,
-                                                    endActions = {
-                                                        if (item.index == 1 && updatableCount > 0) {
-                                                            Badge {
-                                                                Text(if (updatableCount > 99) "99+" else updatableCount.toString())
-                                                            }
-                                                        }
-                                                    },
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    VerticalDivider(
-                        modifier = Modifier.draggable(
-                            state = dragState,
-                            orientation = Orientation.Horizontal,
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier),
+                    ) {
+                        UiContent(
+                            paddingValues = PaddingValues(
+                                top = innerPadding.calculateTopPadding(),
+                                bottom = innerPadding.calculateBottomPadding(),
+                            ),
+                            isWideScreen = true,
                         )
-                    )
-                    Box(modifier = Modifier.weight(weight = 1f - weight)) {
-                        Scaffold(modifier = Modifier.fillMaxSize(), popupHost = {}) { paddingValues ->
-                            UiContent(
-                                paddingValues = PaddingValues(
-                                    top = paddingValues.calculateTopPadding(),
-                                    bottom = paddingValues.calculateBottomPadding(),
-                                ),
-                                isWideScreen = true,
-                            )
-                        }
                     }
+                    GlassNavigationRail(
+                        items = glassItems,
+                        selectedIndex = pagerState.currentPage,
+                        onSelect = { target ->
+                            handlePagerChange(railState.expanded, target)
+                        },
+                        backdrop = if (blurActive) backdrop else null,
+                        state = railState,
+                    )
                 }
+                ServiceUnavailableDialog(
+                    show = showUnavailable,
+                    backdrop = backdrop,
+                    onDismiss = onDismissUnavailable,
+                )
             }
-            ServiceUnavailableDialog(
-                show = showUnavailable,
-                backdrop = backdrop,
-                onDismiss = onDismissUnavailable,
-            )
         }
     }
 
@@ -450,7 +437,7 @@ class MainActivity : ComponentActivity() {
                 UIConstants.HOME_PAGE_INDEX -> HomeLayout(paddingValues, isWideScreen = isWideScreen)
                 UIConstants.PLUGINS_PAGE_INDEX -> PluginsLayout(paddingValues, isWideScreen = isWideScreen)
                 UIConstants.API_PAGE_INDEX -> ApiLayout(paddingValues)
-                UIConstants.ABOUT_PAGE_INDEX -> AboutLayout(paddingValues)
+                UIConstants.ABOUT_PAGE_INDEX -> AboutLayout(paddingValues, isWideScreen = isWideScreen)
             }
         }
     }

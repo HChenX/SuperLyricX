@@ -120,6 +120,7 @@ import com.hchen.superlyricx.plugin.format.ScopeConflictDetector
 import com.hchen.superlyricx.ui.data.LocalGlassBackdrop
 import com.hchen.superlyricx.ui.data.LocalPagerState
 import com.hchen.superlyricx.ui.data.LocalPluginViewModel
+import com.hchen.superlyricx.ui.data.LocalWideScreenChrome
 import com.hchen.superlyricx.ui.data.UIConstants
 import com.hchen.superlyricx.ui.effect.rememberBlurBackdrop
 import com.hchen.superlyricx.ui.viewmodel.PendingConflictEnablePrompt
@@ -188,6 +189,7 @@ fun PluginsLayout(
     val scope = rememberCoroutineScope()
     val viewModel = LocalPluginViewModel.current
     val mainPagerState = LocalPagerState.current
+    val wideChrome = LocalWideScreenChrome.current
     val uiState by viewModel.state.collectAsState()
 
     val backdrop = rememberBlurBackdrop()
@@ -294,12 +296,19 @@ fun PluginsLayout(
                     backdrop = backdrop,
                     scrollBehavior = scrollBehavior,
                     defaultWindowInsetsPadding = false,
+                    titleAlpha = wideChrome.titleAlpha,
+                    centerObstructionStart = wideChrome.centerObstructionStart(),
                     backgroundAlpha = { searchBarAlpha },
-                    contentModifier = Modifier.glassSearchBarTransition(
-                        expanded = searchExpanded,
-                        blurEnabled = blurActive,
-                        barAlpha = { searchBarAlpha },
-                    ),
+                    contentModifier = Modifier
+                        .padding(
+                            start = wideChrome.contentStartPadding(),
+                            end = wideChrome.contentEndPadding(),
+                        )
+                        .glassSearchBarTransition(
+                            expanded = searchExpanded,
+                            blurEnabled = blurActive,
+                            barAlpha = { searchBarAlpha },
+                        ),
                     actions = {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -386,7 +395,12 @@ fun PluginsLayout(
                 }
                 HorizontalPager(
                     state = subPagerState,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(
+                            start = wideChrome.contentStartPadding(),
+                            end = wideChrome.contentEndPadding(),
+                        ),
                     beyondViewportPageCount = 1,
                 ) { page ->
                     if (page == 0) {
@@ -435,6 +449,11 @@ fun PluginsLayout(
             expanded = searchExpanded,
             onDismissRequest = { searchExpanded = false },
             label = stringResource(R.string.plugins_search_hint),
+            modifier = Modifier.padding(
+                start = wideChrome.contentStartPadding(),
+                end = wideChrome.contentEndPadding(),
+                top = wideChrome.searchTopPadding(),
+            ),
             scrollOffset = {
                 if (searchListState.firstVisibleItemIndex > 0) 200f
                 else searchListState.firstVisibleItemScrollOffset.toFloat()

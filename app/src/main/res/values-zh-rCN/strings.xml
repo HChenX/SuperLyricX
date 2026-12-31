@@ -14,7 +14,7 @@
 
     <!-- Log Level -->
     <string name="log_level">日志等级</string>
-    <string name="log_level_summary">控制模块输出到系统日志的详细程度，排查问题时可调至 Debug</string>
+    <string name="log_level_summary">调整系统日志详细程度，排错可切至 Debug</string>
     <string name="log_I">Info</string>
     <string name="log_W">Warn</string>
     <string name="log_E">Error</string>
@@ -75,25 +75,25 @@
     <!-- Engine Settings -->
     <string name="settings_capture_section">音频与识曲</string>
     <string name="setting_privileged_capture">特权音频捕获</string>
-    <string name="setting_privileged_capture_summary">按需短时采集播放音频，用于听歌识曲与偏移校准</string>
+    <string name="setting_privileged_capture_summary">按需采集播放音频，用于识曲与校准</string>
     <string name="setting_hook_capture_bypass">解除禁录限制</string>
-    <string name="setting_hook_capture_bypass_summary">解除全局音频捕获限制，使禁止录屏的音乐软件也能正常识曲与校准</string>
+    <string name="setting_hook_capture_bypass_summary">解除全局音频捕获限制，兼容禁止录屏的音乐软件</string>
     <string name="setting_recognition_engine">听歌识曲</string>
-    <string name="setting_recognition_engine_summary">歌名缺失或被蓝牙歌词覆盖时，采集音频自动识别曲目</string>
+    <string name="setting_recognition_engine_summary">歌名异常或无词时识曲匹配</string>
     <string name="recognition_mode_dual">双路（AFP + Shazam）</string>
     <string name="recognition_mode_shazam">Shazam</string>
     <string name="recognition_mode_afp">网易云 AFP</string>
     <string name="recognition_mode_off">关闭</string>
     <string name="setting_audd_key">AudD 密钥</string>
-    <string name="setting_audd_key_set">已配置 · 作为识曲兜底通道</string>
-    <string name="setting_audd_key_unset">未配置 · 可选第三路识曲兜底</string>
-    <string name="setting_audd_key_hint">填入 AudD API Token，作为内置双路识曲均未命中时的补充识曲源</string>
+    <string name="setting_audd_key_set">已配置 · 识曲兜底已启用</string>
+    <string name="setting_audd_key_unset">未配置 · 可选识曲兜底</string>
+    <string name="setting_audd_key_hint">填入 AudD API Token，作为默认识曲未命中时的兜底源</string>
     <string name="setting_offset_calibration">偏移校准</string>
-    <string name="setting_offset_calibration_summary">自动校准歌词时间轴，修正不同音源带来的提前或滞后</string>
+    <string name="setting_offset_calibration_summary">自动对齐歌词时间轴与实际音频</string>
     <string name="nav_back">返回</string>
     <string name="blacklist_title">应用黑名单</string>
-    <string name="blacklist_entry_summary_empty">未排除任何应用 · 屏蔽视频等非音乐软件，避免误触发识曲</string>
-    <string name="blacklist_entry_summary_count">已排除 %1$d 个应用 · 这些应用不会触发歌词解析与识曲</string>
+    <string name="blacklist_entry_summary_empty">未排除 · 屏蔽视频等应用避免误识曲</string>
+    <string name="blacklist_entry_summary_count">已排除 %1$d 个 · 跳过解析与识曲</string>
     <string name="blacklist_search">搜索应用</string>
     <string name="blacklist_search_hint">搜索应用名称或包名…</string>
     <string name="blacklist_search_empty">未找到匹配的应用</string>
@@ -113,7 +113,7 @@
     <!-- General Settings -->
     <string name="settings_general_section">常规</string>
     <string name="clear_cache">清理缓存</string>
-    <string name="clear_cache_summary">清除已缓存的在线歌词、曲目索引、校准偏移与插件缓存</string>
+    <string name="clear_cache_summary">清除歌词、校准偏移与插件缓存</string>
     <string name="clear_cache_confirm_title">确认清理缓存</string>
     <string name="clear_cache_confirm_body">确定要清除所有已缓存的在线歌词、校准偏移及插件缓存吗？下次播放相关曲目时需要重新获取与校准。</string>
     <string name="clear_cache_confirm_action">确认清理</string>
@@ -181,7 +181,7 @@
 
     <!-- About -->
     <string name="about_intro">简介</string>
-    <string name="about_intro_summary">通用系统级歌词引擎，通过多源在线匹配、听歌识曲与时间轴自动校准，无需逐应用适配即可为各类音乐软件提供实时逐字歌词，并完整兼容 SuperLyric API。同时支持独立插件生态，可按需扩展专属曲库解析与本地缓存读取能力。</string>
+    <string name="about_intro_summary">集多源匹配、听歌识曲与偏移校准于一体，完整兼容 SuperLyric API；支持插件生态扩展专属词源与本地缓存。</string>
     <string name="developer">开发者</string>
     <string name="discussion">交流反馈</string>
     <string name="telegram_group">Telegram 群组</string>

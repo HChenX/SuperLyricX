@@ -65,6 +65,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.hchen.superlyricx.R
 import com.hchen.superlyricx.ui.data.LocalPagerState
+import com.hchen.superlyricx.ui.data.LocalWideScreenChrome
 import com.hchen.superlyricx.ui.data.UIConstants
 import com.hchen.superlyricx.ui.effect.BgEffectBackground
 import com.hchen.superlyricx.ui.effect.BgEffectTheme
@@ -101,6 +102,7 @@ fun ApiLayout(
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
     val pagerState = LocalPagerState.current
+    val wideChrome = LocalWideScreenChrome.current
     val isApiPageVisible = pagerState.currentPage == UIConstants.API_PAGE_INDEX
     val debugMenuAnchor = rememberGlassPopupAnchor()
     var showDebugMenu by remember { mutableStateOf(false) }
@@ -251,7 +253,12 @@ fun ApiLayout(
                         progressiveBlur = blurActive,
                         backdrop = barBackdrop,
                         scrollBehavior = scrollBehavior,
-                        titleAlpha = { ((scrollProgress - 0.35f) / 0.5f).coerceIn(0f, 1f) },
+                        contentModifier = Modifier.padding(
+                            start = wideChrome.contentStartPadding(),
+                            end = wideChrome.contentEndPadding(),
+                        ),
+                        titleAlpha = { ((scrollProgress - 0.35f) / 0.5f).coerceIn(0f, 1f) * wideChrome.titleAlpha() },
+                        centerObstructionStart = wideChrome.centerObstructionStart(),
                         backgroundAlpha = { if (collapsed) 1f else 0f },
                         defaultWindowInsetsPadding = false,
                         actions = {
@@ -293,7 +300,11 @@ fun ApiLayout(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = topBarPadding)
+                                .padding(
+                                    start = wideChrome.contentStartPadding(),
+                                    end = wideChrome.contentEndPadding(),
+                                    top = topBarPadding,
+                                )
                                 .height(spacerHeightDp)
                                 .padding(horizontal = 24.dp)
                                 .zIndex(if (isPanelCollapsed) 1f else 0f)
@@ -314,7 +325,12 @@ fun ApiLayout(
 
                         LazyColumn(
                             state = lazyListState,
-                            contentPadding = PaddingValues(top = topBarPadding, bottom = paddingValues.calculateBottomPadding() + 24.dp),
+                            contentPadding = PaddingValues(
+                                start = wideChrome.contentStartPadding(),
+                                end = wideChrome.contentEndPadding(),
+                                top = topBarPadding,
+                                bottom = paddingValues.calculateBottomPadding() + 24.dp,
+                            ),
                             modifier = Modifier.fillMaxSize().scrollEndHaptic().overScrollVertical(),
                             overscrollEffect = null,
                         ) {
