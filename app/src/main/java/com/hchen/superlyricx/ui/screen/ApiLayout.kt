@@ -67,6 +67,8 @@ import com.hchen.superlyricx.R
 import com.hchen.superlyricx.ui.data.LocalPagerState
 import com.hchen.superlyricx.ui.data.LocalWideScreenChrome
 import com.hchen.superlyricx.ui.data.UIConstants
+import com.hchen.superlyricx.ui.data.contentPaddingValues
+import com.hchen.superlyricx.ui.data.wideScreenHorizontalPadding
 import com.hchen.superlyricx.ui.effect.BgEffectBackground
 import com.hchen.superlyricx.ui.effect.BgEffectTheme
 import com.hchen.superlyricx.ui.effect.cardBlendColors
@@ -253,10 +255,7 @@ fun ApiLayout(
                         progressiveBlur = blurActive,
                         backdrop = barBackdrop,
                         scrollBehavior = scrollBehavior,
-                        contentModifier = Modifier.padding(
-                            start = wideChrome.contentStartPadding(),
-                            end = wideChrome.contentEndPadding(),
-                        ),
+                        contentModifier = Modifier.wideScreenHorizontalPadding(wideChrome),
                         titleAlpha = { ((scrollProgress - 0.35f) / 0.5f).coerceIn(0f, 1f) * wideChrome.titleAlpha() },
                         centerObstructionStart = wideChrome.centerObstructionStart(),
                         backgroundAlpha = { if (collapsed) 1f else 0f },
@@ -300,11 +299,8 @@ fun ApiLayout(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(
-                                    start = wideChrome.contentStartPadding(),
-                                    end = wideChrome.contentEndPadding(),
-                                    top = topBarPadding,
-                                )
+                                .wideScreenHorizontalPadding(wideChrome)
+                                .padding(top = topBarPadding)
                                 .height(spacerHeightDp)
                                 .padding(horizontal = 24.dp)
                                 .zIndex(if (isPanelCollapsed) 1f else 0f)
@@ -325,9 +321,7 @@ fun ApiLayout(
 
                         LazyColumn(
                             state = lazyListState,
-                            contentPadding = PaddingValues(
-                                start = wideChrome.contentStartPadding(),
-                                end = wideChrome.contentEndPadding(),
+                            contentPadding = wideChrome.contentPaddingValues(
                                 top = topBarPadding,
                                 bottom = paddingValues.calculateBottomPadding() + 24.dp,
                             ),

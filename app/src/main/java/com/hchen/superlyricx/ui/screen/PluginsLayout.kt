@@ -122,6 +122,8 @@ import com.hchen.superlyricx.ui.data.LocalPagerState
 import com.hchen.superlyricx.ui.data.LocalPluginViewModel
 import com.hchen.superlyricx.ui.data.LocalWideScreenChrome
 import com.hchen.superlyricx.ui.data.UIConstants
+import com.hchen.superlyricx.ui.data.wideScreenHorizontalPadding
+import com.hchen.superlyricx.ui.data.wideScreenSearchPadding
 import com.hchen.superlyricx.ui.effect.rememberBlurBackdrop
 import com.hchen.superlyricx.ui.viewmodel.PendingConflictEnablePrompt
 import com.hchen.superlyricx.ui.viewmodel.PendingPluginInstall
@@ -300,10 +302,7 @@ fun PluginsLayout(
                     centerObstructionStart = wideChrome.centerObstructionStart(),
                     backgroundAlpha = { searchBarAlpha },
                     contentModifier = Modifier
-                        .padding(
-                            start = wideChrome.contentStartPadding(),
-                            end = wideChrome.contentEndPadding(),
-                        )
+                        .wideScreenHorizontalPadding(wideChrome)
                         .glassSearchBarTransition(
                             expanded = searchExpanded,
                             blurEnabled = blurActive,
@@ -397,10 +396,7 @@ fun PluginsLayout(
                     state = subPagerState,
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(
-                            start = wideChrome.contentStartPadding(),
-                            end = wideChrome.contentEndPadding(),
-                        ),
+                        .wideScreenHorizontalPadding(wideChrome),
                     beyondViewportPageCount = 1,
                 ) { page ->
                     if (page == 0) {
@@ -449,11 +445,7 @@ fun PluginsLayout(
             expanded = searchExpanded,
             onDismissRequest = { searchExpanded = false },
             label = stringResource(R.string.plugins_search_hint),
-            modifier = Modifier.padding(
-                start = wideChrome.contentStartPadding(),
-                end = wideChrome.contentEndPadding(),
-                top = wideChrome.searchTopPadding(),
-            ),
+            modifier = Modifier.wideScreenSearchPadding(wideChrome),
             scrollOffset = {
                 if (searchListState.firstVisibleItemIndex > 0) 200f
                 else searchListState.firstVisibleItemScrollOffset.toFloat()

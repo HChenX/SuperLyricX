@@ -76,6 +76,8 @@ import com.hchen.superlyricx.ui.data.LocalPagerState
 import com.hchen.superlyricx.ui.data.LocalViewModel
 import com.hchen.superlyricx.ui.data.LocalWideScreenChrome
 import com.hchen.superlyricx.ui.data.UIConstants
+import com.hchen.superlyricx.ui.data.contentPaddingValues
+import com.hchen.superlyricx.ui.data.wideScreenHorizontalPadding
 import com.hchen.superlyricx.ui.effect.rememberBlurBackdrop
 import com.hchen.superlyricx.ui.navigation.AppRoute
 import com.hchen.superlyricx.ui.navigation.LocalNavigator
@@ -162,10 +164,7 @@ fun HomeLayout(
                 backdrop = backdrop,
                 scrollBehavior = scrollBehavior,
                 defaultWindowInsetsPadding = false,
-                contentModifier = Modifier.padding(
-                    start = wideChrome.contentStartPadding(),
-                    end = wideChrome.contentEndPadding(),
-                ),
+                contentModifier = Modifier.wideScreenHorizontalPadding(wideChrome),
                 titleAlpha = wideChrome.titleAlpha,
                 centerObstructionStart = wideChrome.centerObstructionStart(),
             )
@@ -181,9 +180,7 @@ fun HomeLayout(
                         onOffsetChanged = { scrollBehavior.state.overscrollOffset = it },
                     )
                     .nestedScroll(scrollBehavior.nestedScrollConnection),
-                contentPadding = PaddingValues(
-                    start = wideChrome.contentStartPadding(),
-                    end = wideChrome.contentEndPadding(),
+                contentPadding = wideChrome.contentPaddingValues(
                     top = pv.calculateTopPadding(),
                     bottom = paddingValues.calculateBottomPadding() + 12.dp,
                 ),

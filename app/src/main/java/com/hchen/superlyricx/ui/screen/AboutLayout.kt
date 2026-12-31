@@ -67,6 +67,8 @@ import com.hchen.superlyricx.R
 import com.hchen.superlyricx.ui.data.LocalPagerState
 import com.hchen.superlyricx.ui.data.LocalWideScreenChrome
 import com.hchen.superlyricx.ui.data.UIConstants
+import com.hchen.superlyricx.ui.data.contentPaddingValues
+import com.hchen.superlyricx.ui.data.wideScreenHorizontalPadding
 import com.hchen.superlyricx.ui.effect.BgEffectBackground
 import com.hchen.superlyricx.ui.effect.cardBlendColors
 import com.hchen.superlyricx.ui.effect.cardBlur
@@ -169,10 +171,7 @@ fun AboutLayout(
                 progressiveBlur = blurActive,
                 backdrop = barBackdrop,
                 scrollBehavior = scrollBehavior,
-                contentModifier = Modifier.padding(
-                    start = wideChrome.contentStartPadding(),
-                    end = wideChrome.contentEndPadding(),
-                ),
+                contentModifier = Modifier.wideScreenHorizontalPadding(wideChrome),
                 titleAlpha = { ((scrollProgress - 0.35f) / 0.65f).coerceIn(0f, 1f) * wideChrome.titleAlpha() },
                 centerObstructionStart = wideChrome.centerObstructionStart(),
                 backgroundAlpha = { if (collapsed) 1f else 0f },
@@ -192,11 +191,8 @@ fun AboutLayout(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(
-                            start = wideChrome.contentStartPadding(),
-                            end = wideChrome.contentEndPadding(),
-                            top = pv.calculateTopPadding() + if (isWideScreen) 24.dp else 72.dp,
-                        )
+                        .wideScreenHorizontalPadding(wideChrome)
+                        .padding(top = pv.calculateTopPadding() + if (isWideScreen) 24.dp else 72.dp)
                         .onSizeChanged { size -> with(density) { logoHeightDp = size.height.toDp() } },
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
@@ -256,10 +252,7 @@ fun AboutLayout(
                 LazyColumn(
                     state = lazyListState,
                     modifier = Modifier.fillMaxSize().scrollEndHaptic().overScrollVertical(),
-                    contentPadding = PaddingValues(
-                        start = wideChrome.contentStartPadding(),
-                        end = wideChrome.contentEndPadding(),
-                    ),
+                    contentPadding = wideChrome.contentPaddingValues(),
                     overscrollEffect = null,
                 ) {
                     item(key = "logoSpacer") {

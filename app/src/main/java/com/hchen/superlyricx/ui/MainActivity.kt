@@ -425,6 +425,7 @@ class MainActivity : ComponentActivity() {
         isWideScreen: Boolean = false,
     ) {
         val pagerState = LocalPagerState.current
+        val baseChrome = LocalWideScreenChrome.current
         HorizontalPager(
             modifier = modifier.fillMaxSize(),
             state = pagerState,
@@ -433,11 +434,18 @@ class MainActivity : ComponentActivity() {
             verticalAlignment = Alignment.Top,
             overscrollEffect = null,
         ) { page ->
-            when (page) {
-                UIConstants.HOME_PAGE_INDEX -> HomeLayout(paddingValues, isWideScreen = isWideScreen)
-                UIConstants.PLUGINS_PAGE_INDEX -> PluginsLayout(paddingValues, isWideScreen = isWideScreen)
-                UIConstants.API_PAGE_INDEX -> ApiLayout(paddingValues)
-                UIConstants.ABOUT_PAGE_INDEX -> AboutLayout(paddingValues, isWideScreen = isWideScreen)
+            val pageChrome = remember(baseChrome, pagerState, page) {
+                baseChrome.whenHidden {
+                    pagerState.currentPage != page && pagerState.targetPage != page
+                }
+            }
+            CompositionLocalProvider(LocalWideScreenChrome provides pageChrome) {
+                when (page) {
+                    UIConstants.HOME_PAGE_INDEX -> HomeLayout(paddingValues, isWideScreen = isWideScreen)
+                    UIConstants.PLUGINS_PAGE_INDEX -> PluginsLayout(paddingValues, isWideScreen = isWideScreen)
+                    UIConstants.API_PAGE_INDEX -> ApiLayout(paddingValues)
+                    UIConstants.ABOUT_PAGE_INDEX -> AboutLayout(paddingValues, isWideScreen = isWideScreen)
+                }
             }
         }
     }
