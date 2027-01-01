@@ -370,7 +370,7 @@ class MainActivity : ComponentActivity() {
             )
         }
 
-        Scaffold(modifier = modifier.fillMaxSize(), popupHost = {}) { innerPadding ->
+        Scaffold(modifier = modifier.fillMaxSize()) { innerPadding ->
             CompositionLocalProvider(
                 LocalGlassBackdrop provides backdrop,
                 LocalWideScreenChrome provides wideChrome,
